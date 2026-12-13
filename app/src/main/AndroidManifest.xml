@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <queries>
+        <package android:name="com.xiaomi.xmsf" />
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
+    <application android:name=".AuraApplication" android:allowBackup="false"
+        android:label="Aura Player" android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true" android:theme="@style/Theme.Aura"
+        android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="true">
+        <meta-data android:name="lyricon_module" android:value="true" />
+        <meta-data android:name="lyricon_module_author" android:value="btm_m" />
+        <meta-data
+            android:name="lyricon_module_description"
+            android:value="Aura Player Lyricon Provider for HyperLyrics Enhanced" />
+        <meta-data android:name="lyricon_module_tags" android:resource="@array/lyricon_module_tags" />
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ui.OfficialLoginActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Aura" />
+        <activity android:name=".RearPlayerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.rear"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="false"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|fontScale|layoutDirection|colorMode|fontWeightAdjustment"
+            android:theme="@style/Theme.Aura">
+            <meta-data android:name="miui.rear.policy" android:value="1" />
+        </activity>
+        <service android:name=".playback.PlaybackService" android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter><action android:name="androidx.media3.session.MediaSessionService" /></intent-filter>
+        </service>
+        <receiver android:name=".download.DownloadCompletedReceiver" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.DOWNLOAD_COMPLETE" /></intent-filter>
+        </receiver>
+        <receiver
+            android:name=".widget.AuraPlayerWidget2x1Provider"
+            android:exported="true"
+            android:label="@string/widget_player_label">
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/aura_player_widget_2x1_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="miui.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".widget.AuraPlayerWidget2x2Provider"
+            android:exported="true"
+            android:label="@string/widget_player_label">
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/aura_player_widget_2x2_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="miui.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".widget.AuraPlayerWidget4x1Provider"
+            android:exported="true"
+            android:label="@string/widget_player_label">
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/aura_player_widget_4x1_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="miui.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".widget.AuraPlayerWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_player_label">
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/aura_player_widget_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="miui.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".widget.AuraPlayerWidget4x3Provider"
+            android:exported="true"
+            android:label="@string/widget_player_label">
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/aura_player_widget_4x3_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="miui.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".widget.AuraPlayerWidget4x4Provider"
+            android:exported="true"
+            android:label="@string/widget_player_label">
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/aura_player_widget_4x4_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="miui.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".widget.AuraCoverWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_cover_label">
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/aura_cover_widget_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="miui.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".widget.WidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="btm.m.auraplayer.widget.ACTION_PLAY_PAUSE" />
+                <action android:name="btm.m.auraplayer.widget.ACTION_PREV" />
+                <action android:name="btm.m.auraplayer.widget.ACTION_NEXT" />
+                <action android:name="btm.m.auraplayer.widget.ACTION_PLAY_QUEUE_INDEX" />
+                <action android:name="btm.m.auraplayer.widget.ACTION_TOGGLE_FAVORITE" />
+                <action android:name="btm.m.auraplayer.widget.ACTION_CYCLE_PLAYBACK_MODE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".ui.FloatingLyricsActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="btm.m.auraplayer.floating_lyrics.ACTION_UNLOCK" />
+                <action android:name="btm.m.auraplayer.floating_lyrics.ACTION_CLOSE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".playback.HyperIslandLyricsActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="btm.m.auraplayer.island_lyrics.ACTION_PLAY_PAUSE" />
+                <action android:name="btm.m.auraplayer.island_lyrics.ACTION_NEXT" />
+                <action android:name="btm.m.auraplayer.island_lyrics.ACTION_DISMISS" />
+            </intent-filter>
+        </receiver>
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.preset-files" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/preset_file_paths" />
+        </provider>
+        <provider android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <provider android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
+    </application>
+</manifest>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1000"
+    android:viewportHeight="1000">
+    <!-- Align the supplied gradient with the foreground's 17% inset.
+         Fill the entire layer so the launcher can apply its own mask. -->
+    <path android:pathData="M0,0H1000V1000H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="329.77"
+                android:startY="170"
+                android:endX="670.23"
+                android:endY="830"
+                android:startColor="#FFFFFF"
+                android:endColor="#E8E8E8" />
+        </aapt:attr>
+    </path>
+</vector>
