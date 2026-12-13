@@ -81,7 +81,7 @@ data class SearchSettingsConfig(
     val ignoreCase: Boolean = true,
     val prioritizeTitleMatch: Boolean = true,
     val autoFocusKeyboard: Boolean = true,
-    val restoreSearchOnBack: Boolean = false,
+    val restoreSearchOnBack: Boolean = true,
     val rememberQuery: Boolean = true,
     val rememberFilters: Boolean = false,
     val historyEnabled: Boolean = true,
@@ -581,6 +581,14 @@ class AuraSettings(context: Context) {
                 .putBoolean("lyricsDisplayPresetV1", true)
                 .apply()
         }
+        // 旧版本默认关闭「保留搜索界面」，导致从搜索结果进专辑后返回落在首页；升级时一次性打开。
+        if (!prefs.getBoolean("searchRestoreOnBackV1", false)) {
+            val current = decodeSearchSettingsConfig(prefs.getString("searchSettingsConfig", null))
+            prefs.edit()
+                .putString("searchSettingsConfig", encodeSearchSettingsConfig(current.copy(restoreSearchOnBack = true)))
+                .putBoolean("searchRestoreOnBackV1", true)
+                .apply()
+        }
     }
     var value by mutableStateOf(read()); private set
     private fun read(): Appearance {
@@ -1004,7 +1012,7 @@ class AuraSettings(context: Context) {
                 ignoreCase = json.optBoolean("ignoreCase", true),
                 prioritizeTitleMatch = json.optBoolean("prioritizeTitleMatch", true),
                 autoFocusKeyboard = json.optBoolean("autoFocusKeyboard", true),
-                restoreSearchOnBack = json.optBoolean("restoreSearchOnBack", false),
+                restoreSearchOnBack = json.optBoolean("restoreSearchOnBack", true),
                 rememberQuery = json.optBoolean("rememberQuery", true),
                 rememberFilters = json.optBoolean("rememberFilters", false),
                 historyEnabled = json.optBoolean("historyEnabled", true),

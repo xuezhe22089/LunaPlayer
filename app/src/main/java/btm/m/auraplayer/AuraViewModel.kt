@@ -912,7 +912,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         searchHistory = history.searchHistory().take(settings.value.search.historyLimit)
-        syncSearchStateToSettings(forceDefaults = true)
+        syncSearchStateToSettings(forceScope = true, forceCategory = true)
         viewModelScope.launch {
             @OptIn(FlowPreview::class)
             queries.debounce { settings.value.search.debounceMs.toLong() }.collectLatest { request ->
@@ -996,10 +996,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 searchHistory = trimmed
                 history.saveSearchHistory(trimmed)
             }
-            val defaultsChanged = before.search.defaultScope != after.search.defaultScope ||
-                before.search.defaultCategory != after.search.defaultCategory
+            val scopeDefaultChanged = before.search.defaultScope != after.search.defaultScope
+            val categoryDefaultChanged = before.search.defaultCategory != after.search.defaultCategory
             val scopeOrCategoryChanged = syncSearchStateToSettings(
-                forceDefaults = defaultsChanged && !after.search.rememberFilters,
+                forceScope = scopeDefaultChanged && !after.search.rememberFilters,
+                forceCategory = categoryDefaultChanged && !after.search.rememberFilters,
             )
             val localMatchChanged = !searchCloud && (
                 before.search.localFields != after.search.localFields ||
@@ -2194,7 +2195,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val cfg = settings.value.search
         val queryCleared = !cfg.rememberQuery && searchQuery.isNotEmpty()
         if (queryCleared) searchQuery = ""
-        val changed = syncSearchStateToSettings(forceDefaults = !cfg.rememberFilters)
+        val changed = syncSearchStateToSettings(
+            forceScope = false,
+            forceCategory = !cfg.rememberFilters,
+        )
         // 波点和落雪只有云端内容，选中它们作为搜索源时直接落在云端页签，否则搜的是本地库。
         if (activeSearchSource in setOf(PROVIDER_BODIAN, PROVIDER_LX) && !searchCloud) {
             searchCloud = true
@@ -2203,15 +2207,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (queryCleared || (changed && searchQuery.isNotBlank())) submitSearch()
     }
-    private fun syncSearchStateToSettings(forceDefaults: Boolean): Boolean {
+    private fun syncSearchStateToSettings(forceScope: Boolean, forceCategory: Boolean): Boolean {
         val cfg = settings.value.search
         val allowed = cfg.effectiveSources(settings.value.cloudDisabled)
         val wantedCloud = when {
             allowed.size == 1 -> SearchContentScope.CLOUD in allowed
-            forceDefaults -> cfg.effectiveDefaultScope(settings.value.cloudDisabled) == SearchContentScope.CLOUD
+            forceScope -> cfg.effectiveDefaultScope(settings.value.cloudDisabled) == SearchContentScope.CLOUD
             else -> searchCloud && cloudEnabled && SearchContentScope.CLOUD in allowed
         }
-        val category = if (forceDefaults) cfg.defaultCategory else searchCategory
+        val category = if (forceCategory) cfg.defaultCategory else searchCategory
         val wantedCategory = availableSearchCategory(category, wantedCloud)
         val changed = wantedCloud != searchCloud || wantedCategory != searchCategory
         searchCloud = wantedCloud
@@ -2247,6 +2251,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val nextCloud = cloud && cloudEnabled && SearchContentScope.CLOUD in allowed
         searchCloud = if (SearchContentScope.LOCAL !in allowed && cloudEnabled) true else nextCloud
         searchCategory = availableSearchCategory(searchCategory, searchCloud)
+        val scope = if (searchCloud) SearchContentScope.CLOUD else SearchContentScope.LOCAL
+        if (settings.value.search.defaultScope != scope) {
+            updateSettings { it.copy(search = it.search.copy(defaultScope = scope)) }
+        }
         submitSearch()
     }
 
@@ -2258,9 +2266,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val storedBefore = settings.value.cloudSearchSource
         searchSourceOverride = null
         searchCategory = availableSearchCategory(searchCategory, true)
-        if (storedBefore != source) {
-            // 设置变更会走既有链路重新提交搜索，这里不再重复调用。
-            updateSettings { it.copy(cloudSearchSource = source) }
+        val scopeChanged = settings.value.search.defaultScope != SearchContentScope.CLOUD
+        if (storedBefore != source || scopeChanged) {
+            // 平台选择与云端范围一起写回默认，设置变更走既有链路重新提交搜索。
+            updateSettings {
+                it.copy(
+                    cloudSearchSource = source,
+                    search = it.search.copy(defaultScope = SearchContentScope.CLOUD),
+                )
+            }
         } else if (activeBefore != source) {
             submitSearch()
         }
