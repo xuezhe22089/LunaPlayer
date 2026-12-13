@@ -802,8 +802,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                         padding = homeContentPadding,
                                         immersiveTopPadding = immersiveTop,
                                         onSearch = {
-                                            // 落雪界面进来的搜索固定走落雪解析，不受统一搜索源设置影响。
-                                            model.onSearchOpened(btm.m.auraplayer.data.PROVIDER_LX)
+                                            // 私有音源没有搜索能力，搜索统一走当前云端检索源设置。
+                                            model.onSearchOpened()
                                             open(MUSIC_SEARCH_ROUTE)
                                         },
                                         onOpenSettings = { open("private_sources") },
@@ -915,12 +915,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     secondaryProgress = secondaryProgress,
                     onSearch = {
                         if (!closing && MUSIC_SEARCH_ROUTE !in pages) {
-                            // 落雪首页里的搜索按钮同样走落雪解析；其他首页维持统一搜索源。
-                            model.onSearchOpened(
-                                if (selected.intValue == 0 &&
-                                    settings.homeContent == btm.m.auraplayer.data.PROVIDER_LX
-                                ) btm.m.auraplayer.data.PROVIDER_LX else null,
-                            )
+                            // 统一走搜索页记住的检索源，不再按首页内容覆盖来源。
+                            model.onSearchOpened()
                             open(MUSIC_SEARCH_ROUTE)
                         }
                     },
