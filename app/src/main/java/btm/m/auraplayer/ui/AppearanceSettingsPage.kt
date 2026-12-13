@@ -139,6 +139,34 @@ fun AppearanceSettingsPage(
                     Preference(tr("theme_color", "主题与颜色")) { open("theme") }
                 }
                 InlineSettingControl(InlineSettingKey.APP_GLASS_MATERIAL, model)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val glassPreview = if (value.liquidGlassVersion == btm.m.auraplayer.data.LiquidGlassVersion.V27) {
+                        R.drawable.material_preview_liquid_27
+                    } else {
+                        R.drawable.material_preview_liquid_26
+                    }
+                    ColorModePreviewTile(
+                        drawableRes = glassPreview,
+                        label = AppGlassMaterial.GLASS.label(),
+                        selected = value.appGlassMaterial == AppGlassMaterial.GLASS,
+                        modifier = Modifier.weight(1f),
+                    ) { model.updateSettings { it.copy(appGlassMaterial = AppGlassMaterial.GLASS) } }
+                    ColorModePreviewTile(
+                        drawableRes = R.drawable.material_preview_hyper,
+                        label = AppGlassMaterial.HYPER_GLASS.label(),
+                        selected = value.appGlassMaterial == AppGlassMaterial.HYPER_GLASS,
+                        modifier = Modifier.weight(1f),
+                    ) { model.updateSettings { it.copy(appGlassMaterial = AppGlassMaterial.HYPER_GLASS) } }
+                    ColorModePreviewTile(
+                        drawableRes = R.drawable.material_preview_soft,
+                        label = AppGlassMaterial.SOFT_GLASS.label(),
+                        selected = value.appGlassMaterial == AppGlassMaterial.SOFT_GLASS,
+                        modifier = Modifier.weight(1f),
+                    ) { model.updateSettings { it.copy(appGlassMaterial = AppGlassMaterial.SOFT_GLASS) } }
+                }
                 if (value.appGlassMaterial == AppGlassMaterial.GLASS) {
                     InlineSettingControl(InlineSettingKey.LIQUID_GLASS_VERSION, model)
                 }

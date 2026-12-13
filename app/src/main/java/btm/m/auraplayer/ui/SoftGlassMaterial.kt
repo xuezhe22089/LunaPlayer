@@ -109,9 +109,11 @@ internal fun Modifier.softGlassSurface(
         }
         applyEffects
     }
-    val softShadow: (() -> SoftShadow?)? = remember(shadow) {
-        shadow?.let { sourceShadow ->
-            { sourceShadow()?.let { SoftShadow(it.radius, it.offset, it.color, it.alpha, it.blendMode) } }
+    val softShadow: (() -> SoftShadow?)? = remember(shadow, navigationMaterial) {
+        shadow?.takeIf { navigationMaterial.shadowOpacity > 0 }?.let { sourceShadow ->
+            { sourceShadow()?.withMaterialShadow(navigationMaterial)?.let {
+                SoftShadow(it.radius, it.offset, it.color, it.alpha, it.blendMode)
+            } }
         }
     }
     val tintAlpha = navigationMaterial.alpha(if (thick) .24f else if (dark) .18f else .22f)

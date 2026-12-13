@@ -166,7 +166,15 @@ internal fun AuraSegmentedControl(
 
     AuraMochiTheme {
         BoxWithConstraints(modifier.selectableGroup(), contentAlignment = Alignment.Center) {
-            val scroll = if (scrollable) rememberScrollState() else null
+            val estimatedPerSegment = remember(tabs) {
+                val maxUnits = tabs.maxOfOrNull { label ->
+                    label.sumOf { ch -> if (ch.code > 127) 2 else 1 }
+                } ?: 4
+                (maxUnits * 7.5f + 24f).coerceIn(72f, 112f).dp
+            }
+            val adaptiveTotalWidth = estimatedPerSegment * tabs.size
+            val effectiveScrollable = scrollable && adaptiveTotalWidth > maxWidth
+            val scroll = if (effectiveScrollable) rememberScrollState() else null
             val controlModifier = if (scroll != null) {
                 val viewport = scroll.viewportSize
                 val overflow = scroll.maxValue
@@ -185,7 +193,7 @@ internal fun AuraSegmentedControl(
                         if (target != scroll.value) scroll.animateScrollTo(target.coerceIn(0, overflow))
                     }
                 }
-                Modifier.width(maxWidth).horizontalScroll(scroll).widthIn(min = maxWidth)
+                Modifier.width(maxWidth).horizontalScroll(scroll).width(adaptiveTotalWidth.coerceAtLeast(maxWidth))
                     .scrollableSegmentTaps(scroll, tabs.size) { onSelect(it) }
             } else {
                 Modifier.fillMaxWidth()
@@ -202,7 +210,10 @@ internal fun AuraSegmentedControl(
                     selectedContent = colors.selectedContent,
                     content = colors.unselectedContent,
                 ),
-                behavior = MochiSegmentedDefaults.behavior(height = height, segmentPadding = 8.dp),
+                behavior = MochiSegmentedDefaults.behavior(
+                    height = height,
+                    segmentPadding = if (tabs.size >= 4) 6.dp else 8.dp,
+                ),
             )
         }
     }

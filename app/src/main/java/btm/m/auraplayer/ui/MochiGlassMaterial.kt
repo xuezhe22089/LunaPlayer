@@ -150,6 +150,7 @@ internal fun Modifier.drawLiquidGlassBackdrop(
     followAppGlassMaterial: Boolean = true,
     mochiTint: Color? = null,
     parameters: NavigationMaterial = if (followAppGlassMaterial) globalMaterialParameters() else DefaultGlobalMaterialParameters,
+    shadowMaterial: NavigationMaterial = parameters,
 ): Modifier {
     val surface: (DrawScope.() -> Unit)? = onDrawSurface?.let { draw -> { draw(parameters) } }
     val materialHighlight = highlight?.let { draw ->
@@ -164,17 +165,24 @@ internal fun Modifier.drawLiquidGlassBackdrop(
     if (useMochi && usesMochiGlass(followAppGlassMaterial)) {
         val glass = mochiGlassBackdrop(
             backdrop, shape(), thick = thick, alpha = glassAlpha, tint = mochiTint,
-            shadowAlpha = { shadow?.invoke()?.alpha ?: 0f },
+            shadow = shadow,
             layerBlock = layerBlock, onDrawSurface = surface,
             exportedBackdrop = exportedBackdrop, exportedLayer = exportedMochiLayer,
             foregroundBackdrop = foregroundBackdrop,
             parameters = parameters,
+            shadowMaterial = shadowMaterial,
         )
         return if (materialHighlight == null) glass else glass.hdrGlassHighlight(shape) { materialHighlight()?.alpha ?: 0f }
     }
+    val materialShadow = shadow?.takeIf { shadowMaterial.shadowOpacity > 0 }?.let { draw ->
+        { draw()?.withMaterialShadow(shadowMaterial) }
+    }
+    val materialInnerShadow = innerShadow?.takeIf { shadowMaterial.shadowOpacity > 0 }?.let { draw ->
+        { draw()?.withMaterialShadow(shadowMaterial) }
+    }
     val glass = drawBackdrop(
-        backdrop = backdrop, shape = shape, effects = { effects(parameters) }, highlight = materialHighlight, shadow = shadow,
-        innerShadow = innerShadow, layerBlock = layerBlock, exportedBackdrop = exportedBackdrop,
+        backdrop = backdrop, shape = shape, effects = { effects(parameters) }, highlight = materialHighlight, shadow = materialShadow,
+        innerShadow = materialInnerShadow, layerBlock = layerBlock, exportedBackdrop = exportedBackdrop,
         onDrawSurface = surface,
     )
     return if (materialHighlight == null) glass else glass.hdrGlassHighlight(shape) { materialHighlight()?.alpha ?: 0f }
@@ -191,17 +199,21 @@ internal fun Modifier.mochiGlassBackdrop(
     alpha: Float = 1f,
     tint: Color? = null,
     dark: Boolean = MiuixTheme.colorScheme.surface.luminance() < .5f,
-    shadowAlpha: () -> Float = { 0f },
+    shadow: (() -> Shadow?)? = null,
     layerBlock: (GraphicsLayerScope.() -> Unit)? = null,
     onDrawSurface: (DrawScope.() -> Unit)? = null,
     exportedBackdrop: LayerBackdrop? = null,
     exportedLayer: GraphicsLayer? = null,
     foregroundBackdrop: Backdrop? = null,
     parameters: NavigationMaterial = globalMaterialParameters(),
+    shadowMaterial: NavigationMaterial = parameters,
 ): Modifier {
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val style = if (thick) MochiGlassStyle.Thick else MochiGlassStyle.Regular
+    val customShadow = if (shadowMaterial.hasCustomShadowGeometry) {
+        shadow?.invoke()?.withMaterialShadow(shadowMaterial)
+    } else null
     val look = remember(thick, dark, tint, parameters.opacity) {
         LiquidLook(style, dark, tint?.withMaterialOpacity(parameters), adaptive = false)
     }
@@ -241,6 +253,7 @@ internal fun Modifier.mochiGlassBackdrop(
     return this
         .then(if (layerBlock == null) Modifier else Modifier.graphicsLayer(layerBlock))
         .then(capture)
+        .then(if (customShadow == null) Modifier else Modifier.materialDropShadow(shape, customShadow))
         .then(if (foregroundCoordinates != null) {
             Modifier.onGloballyPositioned { foregroundCoordinates.value = it }
         } else Modifier)
@@ -317,7 +330,8 @@ internal fun Modifier.mochiGlassBackdrop(
                 ),
                 press = null,
                 alpha = alpha * (.55f + parameters.blur.coerceAtMost(100) * .0045f),
-                shadow = shadowAlpha(),
+                shadow = if (shadowMaterial.hasCustomShadowGeometry) 0f
+                    else (shadow?.invoke()?.alpha ?: 0f) * (shadowMaterial.shadowOpacity / 100f),
             )
         }, onAdapt = {})
         .drawWithContent {

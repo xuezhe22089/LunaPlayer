@@ -30,6 +30,7 @@ import btm.m.auraplayer.R
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.ui.navigation.MAX_NAVIGATION_MATERIAL_BLUR
 import btm.m.auraplayer.ui.navigation.MAX_NAVIGATION_MATERIAL_OPACITY
+import btm.m.auraplayer.ui.navigation.MAX_MATERIAL_SHADOW
 import btm.m.auraplayer.ui.navigation.NavigationMaterial
 import btm.m.auraplayer.ui.player.PlayerNavigationGeometry
 import btm.m.auraplayer.ui.player.miniPlayerMaterial
@@ -81,13 +82,16 @@ internal fun NavigationMaterialPage(model: AuraViewModel, padding: PaddingValues
                         opacity = defaults.opacity,
                         highlight = defaults.highlight,
                         selectionOpacity = defaults.selectionOpacity,
+                        shadowOpacity = defaults.shadowOpacity,
+                        shadowRadius = defaults.shadowRadius,
+                        shadowOffset = defaults.shadowOffset,
                     )
                 }
                 store.save()
             } else store.reset(style)
         },
         preview = { NavigationMaterialPreview(model, style, cover) },
-        note = if (mochi) tr("nav_material_mochi_scope", "Liquid Glass 27 的标签栏、迷你播放器和搜索按钮共用模糊度和背景不透明度设置。") else null,
+        note = if (mochi) tr("nav_material_mochi_scope", "Liquid Glass 27 的标签栏、迷你播放器和搜索按钮共用模糊度和背景不透明度设置。标签栏使用内置阴影，阴影设置应用于迷你播放器和搜索按钮。") else null,
         refraction = adjustableLens || softGlass,
         lens = adjustableLens,
         highlight = !softGlass && (!mochi || hdrHighlights),
@@ -154,6 +158,19 @@ internal fun MaterialParameterPage(
                     Text(tr("nav_material_most_transparent", "最通透"), color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
                     Text(tr("nav_material_most_opaque", "最不透明"), color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
                 }
+                EditableSliderPreference(
+                    title = tr("nav_material_shadow_strength", "阴影强度"),
+                    value = material.shadowStrengthPosition().toFloat(),
+                    valueText = null,
+                    valueRange = 0f..100f,
+                    steps = 99,
+                    defaultValue = defaults.shadowStrengthPosition().toFloat(),
+                    editable = false,
+                    onValueChange = { position ->
+                        onChange { it.withShadowStrengthPosition(position.roundToInt()) }
+                    },
+                    onValueChangeFinished = onSave,
+                )
                 Preference(
                     title = tr("nav_material_advanced_default", "高级参数模式"),
                     onClick = { advancedExpanded = !advancedExpanded },
@@ -167,6 +184,12 @@ internal fun MaterialParameterPage(
                         { onChange { value -> value.copy(blur = it) } }, onSave)
                     MaterialPercent(tr("nav_material_opacity", "背景不透明度"), material.opacity, MAX_NAVIGATION_MATERIAL_OPACITY, defaults.opacity,
                         { onChange { value -> value.copy(opacity = it) } }, onSave)
+                    MaterialPercent(tr("nav_material_shadow_opacity", "阴影不透明度"), material.shadowOpacity, MAX_MATERIAL_SHADOW, defaults.shadowOpacity,
+                        { onChange { value -> value.copy(shadowOpacity = it) } }, onSave)
+                    MaterialPercent(tr("nav_material_shadow_radius", "阴影模糊半径"), material.shadowRadius, MAX_MATERIAL_SHADOW, defaults.shadowRadius,
+                        { onChange { value -> value.copy(shadowRadius = it) } }, onSave)
+                    MaterialPercent(tr("nav_material_shadow_offset", "阴影垂直偏移"), material.shadowOffset, MAX_MATERIAL_SHADOW, defaults.shadowOffset,
+                        { onChange { value -> value.copy(shadowOffset = it) } }, onSave)
                     if (refraction) {
                         MaterialPercent(tr("nav_material_refraction", "折射强度"), material.refraction, 200, defaults.refraction,
                             { onChange { value -> value.copy(refraction = it) } }, onSave)

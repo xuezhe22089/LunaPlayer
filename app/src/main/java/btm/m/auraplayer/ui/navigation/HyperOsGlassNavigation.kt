@@ -22,6 +22,7 @@ import btm.m.auraplayer.ui.hdrGlassHighlight
 import btm.m.auraplayer.ui.rememberModuleNavigationMaterial
 import btm.m.auraplayer.ui.tr
 import btm.m.auraplayer.ui.translucentHyperGlass
+import btm.m.auraplayer.ui.withMaterialShadow
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
@@ -88,7 +89,7 @@ internal fun HyperOsGlassNavigation(
         material = GlassNavigationBarDefaults.material().translucentHyperGlass(recipe),
         stroke = GlassNavigationBarDefaults.stroke().withNavigationHighlight(recipe),
         selectedColor = accent,
-        shadow = GlassShadows.Float.takeIf { backdrop != null },
+        shadow = GlassShadows.Float.takeIf { backdrop != null }?.withMaterialShadow(recipe),
     )
 }
 
@@ -126,7 +127,7 @@ internal fun HyperOsGlassSearchButton(
         size = size,
         fill = MiuixTheme.colorScheme.surfaceContainer,
         stroke = GlassNavigationBarDefaults.stroke().takeIf { backdrop != null }?.withNavigationHighlight(recipe),
-        shadow = GlassShadows.Float.takeIf { backdrop != null },
+        shadow = GlassShadows.Float.takeIf { backdrop != null }?.withMaterialShadow(recipe),
     ) {
         val closing = closeProgress >= .5f
         Icon(

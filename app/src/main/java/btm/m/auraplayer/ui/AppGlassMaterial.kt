@@ -210,7 +210,7 @@ internal fun Modifier.miuixHyperGlassSurface(
         material = material.translucentHyperGlass(navigationMaterial),
         stroke = if (navigationMaterial == null || navigationMaterial.highlight == 100) stroke
             else stroke?.withNavigationHighlight(navigationMaterial),
-        shadow = shadow,
+        shadow = if (navigationMaterial == null) shadow else shadow?.withMaterialShadow(navigationMaterial),
         alpha = alpha,
         shading = false,
         fallback = Modifier.background(fill.copy(alpha = 1f), shape),
@@ -296,15 +296,16 @@ internal fun AuraCapsuleGlassFloatingToolbar(
         GlassShape(CornerSize(50), CornerSize(50), CornerSize(50), CornerSize(50))
     }
     if (usesHyperGlass()) {
+        val parameters = globalMaterialParameters()
         GlassFloatingToolbar(
             modifier = modifier,
             backdrop = rememberMiuixBackdropFromKyant(backdrop),
             cornerRadius = GlassFloatingToolbarDefaults.CornerRadius,
             shape = capsuleShape,
             outSidePadding = outSidePadding,
-            material = GlassFloatingToolbarDefaults.material().translucentHyperGlass(globalMaterialParameters()),
-            stroke = GlassFloatingToolbarDefaults.stroke()?.withNavigationHighlight(globalMaterialParameters()),
-            shadow = GlassShadows.Regular,
+            material = GlassFloatingToolbarDefaults.material().translucentHyperGlass(parameters),
+            stroke = GlassFloatingToolbarDefaults.stroke().withNavigationHighlight(parameters),
+            shadow = GlassShadows.Regular.withMaterialShadow(parameters),
             fill = GlassFloatingToolbarDefaults.fill(),
             content = content,
         )

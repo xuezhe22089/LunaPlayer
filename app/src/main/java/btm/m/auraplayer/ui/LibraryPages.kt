@@ -1134,6 +1134,7 @@ internal fun Modifier.headerSearchSurface(shape: Capsule): Modifier {
         else -> .58f
     }
     val collapsed = LocalToolbarCollapsed.current
+    val material = globalMaterialParameters()
     return drawAppGlassBackdrop(
         backdrop = backdrop,
         shape = { shape },
@@ -1154,7 +1155,7 @@ internal fun Modifier.headerSearchSurface(shape: Capsule): Modifier {
                 radius = 10.dp,
                 color = if (dark) Color.Black else Color.Gray,
                 alpha = .14f + collapsed() * .18f,
-            )
+            ).withMaterialShadow(material)
         },
         onDrawSurface = { drawRect(surfaceTint.copy(alpha = it.alpha(tintAlpha))) },
     )

@@ -299,7 +299,7 @@ internal fun Modifier.toolbarSurface(backdrop: Backdrop?, fill: Color, panelCorn
         usesMochiGlass() -> mochiGlassBackdrop(
             backdrop, shape, thick = panel,
             tint = fill.copy(alpha = if (panel) .33f else .14f),
-            shadowAlpha = { .13f },
+            shadow = shadow,
         ).hdrGlassHighlight({ shape }) { parameters.light(.48f) }
         usesSoftGlass() -> softGlassSurface(backdrop, roundedShape, fill = fill, thick = panel, shadow = shadow)
         else -> drawLiquidGlassBackdrop(

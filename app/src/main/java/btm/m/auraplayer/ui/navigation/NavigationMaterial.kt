@@ -4,6 +4,7 @@ import kotlin.math.roundToInt
 
 internal const val MAX_NAVIGATION_MATERIAL_BLUR = 300
 internal const val MAX_NAVIGATION_MATERIAL_OPACITY = 250
+internal const val MAX_MATERIAL_SHADOW = 200
 
 /** Shared recipe multipliers; 100 preserves the renderer's original per-style defaults. */
 data class NavigationMaterial(
@@ -15,12 +16,27 @@ data class NavigationMaterial(
     val dispersion: Boolean? = null,
     val selectionOpacity: Int = 100,
     val pressBoost: Int = 100,
+    val shadowOpacity: Int = 100,
+    val shadowRadius: Int = 100,
+    val shadowOffset: Int = 100,
 ) {
     fun normalized() = copy(blur = blur.coerceIn(0, MAX_NAVIGATION_MATERIAL_BLUR), opacity = opacity.coerceIn(0, MAX_NAVIGATION_MATERIAL_OPACITY),
         refraction = refraction.coerceIn(0, 200), thickness = thickness.coerceIn(0, 200),
-        highlight = highlight.coerceIn(0, 200), selectionOpacity = selectionOpacity.coerceIn(0, 300), pressBoost = pressBoost.coerceIn(0, 200))
+        highlight = highlight.coerceIn(0, 200), selectionOpacity = selectionOpacity.coerceIn(0, 300), pressBoost = pressBoost.coerceIn(0, 200),
+        shadowOpacity = shadowOpacity.coerceIn(0, MAX_MATERIAL_SHADOW),
+        shadowRadius = shadowRadius.coerceIn(0, MAX_MATERIAL_SHADOW),
+        shadowOffset = shadowOffset.coerceIn(0, MAX_MATERIAL_SHADOW))
     fun alpha(original: Float): Float = (original * opacity / 100f).coerceIn(0f, 1f)
     fun light(original: Float): Float = (original * highlight / 100f).coerceIn(0f, 1f)
+    internal fun shade(original: Float): Float = (original * shadowOpacity / 100f).coerceIn(0f, 1f)
+
+    // Opacity determines the displayed strength even when the geometry is customized.
+    internal fun shadowStrengthPosition(): Int = (shadowOpacity / 2f).roundToInt()
+
+    internal fun withShadowStrengthPosition(position: Int): NavigationMaterial {
+        val strength = position.coerceIn(0, 100) * MAX_MATERIAL_SHADOW / 100
+        return copy(shadowOpacity = strength, shadowRadius = strength, shadowOffset = strength)
+    }
 
     internal fun withTranslucencyPosition(position: Int, defaults: NavigationMaterial): NavigationMaterial = copy(
         blur = interpolateMaterialDensity(position, defaults.blur, MAX_NAVIGATION_MATERIAL_BLUR),
