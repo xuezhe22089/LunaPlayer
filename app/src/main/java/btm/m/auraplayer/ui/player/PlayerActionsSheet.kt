@@ -52,14 +52,22 @@ internal fun PlayerActionsSheet(
     val levels = model.qualityDetails.ifEmpty { streamQuality(model.streamInfo)?.let(::listOf).orEmpty() }
     var artists by remember(song.key) { mutableStateOf(song.creditedArtists()) }
     var audioInfoOpen by remember(song.key) { mutableStateOf(false) }
+    var playlistOpen by remember(song.key) { mutableStateOf(false) }
+    var playlistMounted by remember(song.key) { mutableStateOf(false) }
     LaunchedEffect(show, song.key) { if (show) artists = model.resolveSongArtists(song) }
     LaunchedEffect(show, song.key) { if (show && song.cloud) model.refreshQualities() }
-    LaunchedEffect(show) { onBusy(show); if (!show) audioInfoOpen = false }
+    LaunchedEffect(show) {
+        onBusy(show)
+        if (!show) {
+            audioInfoOpen = false
+            playlistOpen = false
+        }
+    }
     DisposableEffect(Unit) { onDispose { onBusy(false) } }
     AuraActionSheet(
         show = show,
         onDismissRequest = dismiss,
-        dismissEnabled = !audioInfoOpen && !model.downloadBusy,
+        dismissEnabled = !audioInfoOpen && !model.downloadBusy && !playlistOpen,
         initiallyExpanded = true,
         contentPadding = PaddingValues(top = 20.dp, bottom = 12.dp),
         spaceShortContent = true,
@@ -69,22 +77,15 @@ internal fun PlayerActionsSheet(
     ) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SheetSongHeader(song, effectiveExpressive)
-            val favoriteRevision = model.history.revision
-            val favorite = remember(song.key, favoriteRevision, model.bodianLikedIds, model.cloudLikedIds) {
-                model.isFavorite(song)
-            }
             SheetActionCard(effectiveExpressive) {
                 SheetActionRow(
-                    icon = if (favorite) MiuixIcons.Symbol.BookmarkSelected.toImageVector()
-                    else MiuixIcons.Symbol.Bookmark.toImageVector(),
-                    title = if (favorite) tr("unfavorite", "取消收藏") else tr("favorite", "收藏"),
-                    summary = if (favorite && song.cloud && !song.netease) {
-                        tr("favorites_playlist", "我的收藏")
-                    } else "",
+                    icon = MiuixIcons.Symbol.Bookmark.toImageVector(),
+                    title = tr("favorite", "收藏"),
+                    summary = "",
                     expressive = effectiveExpressive,
                 ) {
-                    model.toggleFavorite(song)
-                    dismiss()
+                    playlistMounted = true
+                    playlistOpen = true
                 }
                 if (song.cloud) {
                     if (song.netease) {
@@ -212,6 +213,16 @@ internal fun PlayerActionsSheet(
                 )
             }
         }
+    }
+    if (playlistMounted) {
+        SongPlaylistPicker(
+            model = model,
+            song = song,
+            show = playlistOpen,
+            dismiss = { playlistOpen = false },
+            onDismissFinished = { playlistMounted = false },
+            localOnly = true,
+        )
     }
     if (!song.cloud) {
         AudioInfoDialog(

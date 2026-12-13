@@ -184,8 +184,14 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
 }
 
 @Composable
-private fun SongPlaylistPicker(model: AuraViewModel, song: Song, show: Boolean,
-                               dismiss: () -> Unit, onDismissFinished: () -> Unit) {
+internal fun SongPlaylistPicker(
+    model: AuraViewModel,
+    song: Song,
+    show: Boolean,
+    dismiss: () -> Unit,
+    onDismissFinished: () -> Unit,
+    localOnly: Boolean = false,
+) {
     val revision = model.history.revision
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -204,7 +210,7 @@ private fun SongPlaylistPicker(model: AuraViewModel, song: Song, show: Boolean,
     ) {
         val secondary = MiuixTheme.colorScheme.onSurfaceVariantSummary
         val rowMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-        if (song.cloud && song.netease) {
+        if (!localOnly && song.cloud && song.netease) {
             if (model.account == null) Text(tr("login_required", "请先登录网易云音乐"), Modifier.padding(rowMargin), color = secondary)
             if (cloud.isNotEmpty()) SheetActionCard() {
                 for (playlist in cloud) {
@@ -233,7 +239,7 @@ private fun SongPlaylistPicker(model: AuraViewModel, song: Song, show: Boolean,
             if (model.account != null && cloud.isEmpty() && !model.cloudPlaylistsLoading) {
                 Text(tr("no_playlists", "暂无可用歌单"), Modifier.padding(rowMargin), color = secondary)
             }
-        } else if (song.cloud) {
+        } else if (!localOnly && song.cloud) {
             Text(
                 tr("cloud_playlist_unsupported", "当前平台的歌曲暂不支持收藏到云端歌单，可以收藏到下方的本地歌单"),
                 Modifier.padding(rowMargin),
