@@ -154,7 +154,7 @@ internal fun SearchSettingsPage(model: AuraViewModel, padding: PaddingValues) {
                             tr("netease", "网易云音乐"),
                             tr("qq_music", "QQ音乐"),
                             tr("bodian_music", "波点音乐"),
-                            tr("lx_sources", "落雪音源"),
+                            tr("lx_sources", "私有音源"),
                         ),
                         selectedIndex = providers.indexOf(settings.cloudSearchSource).coerceAtLeast(0),
                         backdrop = backdrop,

@@ -1,8 +1,5 @@
 package btm.m.auraplayer.ui
 
-import android.content.Context
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,12 +15,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import btm.m.auraplayer.AuraApplication
-import btm.m.auraplayer.data.isXiaomiOrRedmiBrand
+import btm.m.auraplayer.data.HyperIslandLyricsProvider
 import btm.m.auraplayer.lyrics.LyricReaderBackgroundColorMode
 import btm.m.auraplayer.lyrics.LyricReaderBackgroundStyle
 import btm.m.auraplayer.lyrics.LyricReaderPreferences
 import btm.m.auraplayer.playback.LyricCopyMode
-import btm.m.auraplayer.playback.SystemLyricNotifier
+import btm.m.auraplayer.playback.PlaybackPreferences
+import btm.m.auraplayer.playback.PlaybackService
 
 @Composable
 fun LyricsSettingsPage(
@@ -42,20 +40,21 @@ fun LyricsSettingsPage(
     val state by store.state.collectAsState()
     val floatingConfig by floatingStore.state.collectAsState()
     val islandConfig by islandStore.state.collectAsState()
+    val playbackPreferences = remember(app) { PlaybackPreferences(app) }
+    var bluetoothLyricsEnabled by remember(playbackPreferences) {
+        mutableStateOf(playbackPreferences.bluetoothLyricsEnabled)
+    }
     var readerBackground by remember(readerPreferences) { mutableStateOf(readerPreferences.backgroundStyle) }
     var readerBackgroundColorMode by remember(readerPreferences) { mutableStateOf(readerPreferences.backgroundColorMode) }
     var readerBackgroundColor by remember(readerPreferences) { mutableIntStateOf(readerPreferences.backgroundColor) }
     var readerUsesOklab by remember(readerPreferences) { mutableStateOf(readerPreferences.useOklabCoverColor) }
-    val showHyperIslandLyricsEntry = remember { isXiaomiOrRedmiBrand() }
     var canDrawFloatingLyrics by remember { mutableStateOf(FloatingLyricsBrandAdapter.canDrawOverlays(context)) }
-    var canPostPromoted by remember { mutableStateOf(SystemLyricNotifier.canPostPromoted(context)) }
     var pendingFloatingLyricsEnable by remember { mutableStateOf(false) }
     var showFloatingLyricsPermDialog by remember { mutableStateOf(false) }
 
     LifecycleResumeEffect(Unit) {
         val granted = FloatingLyricsBrandAdapter.canDrawOverlays(context)
         canDrawFloatingLyrics = granted
-        canPostPromoted = SystemLyricNotifier.canPostPromoted(context)
         if (pendingFloatingLyricsEnable && granted) {
             pendingFloatingLyricsEnable = false
             floatingStore.update { it.copy(enabled = true, locked = false) }
@@ -71,7 +70,7 @@ fun LyricsSettingsPage(
         when (targetId) {
             "prefer_lyric_library", "lyric_library", "prefer_embedded_lyrics", "lyric_reader_background_style" -> 0
             "llm_translation", "lyric_copy_mode" -> 1
-            "floating_lyrics", "island_lyrics" -> 2
+            "floating_lyrics", "bluetooth_lyrics", "island_lyrics" -> 2
             else -> null
         }
     }
@@ -207,50 +206,6 @@ fun LyricsSettingsPage(
         }
         item(key = "lyrics_external_display") {
             Group(tr("lyrics_group_external_lyrics", "桌面与系统歌词")) {
-                SwitchPreference(
-                    title = tr("bluetooth_lyric_title", "车载蓝牙歌词"),
-                    summary = tr(
-                        "bluetooth_lyric_summary",
-                        "把系统媒体信息里的歌曲名临时换成当前歌词行，车机与蓝牙耳机通过 AVRCP 显示；暂停或关闭后恢复曲名",
-                    ),
-                    checked = app.settings.value.bluetoothLyricEnabled,
-                ) { enabled ->
-                    app.settings.update { it.copy(bluetoothLyricEnabled = enabled) }
-                }
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.BAKLAVA) {
-                    val capsuleEnabled = app.settings.value.statusBarCapsuleEnabled
-                    SwitchPreference(
-                        title = tr("status_bar_capsule_title", "状态栏歌词胶囊"),
-                        summary = when {
-                            capsuleEnabled && !canPostPromoted -> tr(
-                                "status_bar_capsule_summary_unauthorized",
-                                "已开启，但系统还没允许「实时更新」，需要先授权，否则通知不会提升为胶囊",
-                            )
-                            capsuleEnabled -> tr(
-                                "status_bar_capsule_summary_enabled",
-                                "已开启，播放时当前歌词会作为状态栏胶囊显示（系统可能按状态栏空间决定是否展示）",
-                            )
-                            else -> tr(
-                                "status_bar_capsule_summary",
-                                "把当前歌词提升为状态栏胶囊，需要 Android 16 及以上，且系统可能按状态栏空间决定是否展示",
-                            )
-                        },
-                        checked = capsuleEnabled,
-                    ) { enabled ->
-                        app.settings.update { it.copy(statusBarCapsuleEnabled = enabled) }
-                        canPostPromoted = SystemLyricNotifier.canPostPromoted(context)
-                        if (enabled && !canPostPromoted) openPromotedNotificationSettings(context)
-                    }
-                    if (capsuleEnabled && !canPostPromoted) {
-                        Preference(
-                            title = tr("status_bar_capsule_grant", "允许状态栏胶囊"),
-                            summary = tr(
-                                "status_bar_capsule_grant_summary",
-                                "前往系统设置，允许 Aura Player 使用「实时更新 / 状态栏胶囊」",
-                            ),
-                        ) { openPromotedNotificationSettings(context) }
-                    }
-                }
                 SettingsHighlightItem("floating_lyrics") {
                     SwitchPreference(
                         title = tr("floating_lyrics_title", "悬浮歌词"),
@@ -285,6 +240,17 @@ fun LyricsSettingsPage(
                         }
                     }
                 }
+                SettingsHighlightItem("bluetooth_lyrics") {
+                    SwitchPreference(
+                        title = tr("bluetooth_lyrics", "蓝牙歌词"),
+                        summary = tr("bluetooth_lyrics_summary", "在支持的蓝牙车机或音响上，通过歌曲标题栏同步显示当前歌词"),
+                        checked = bluetoothLyricsEnabled,
+                    ) { enabled ->
+                        playbackPreferences.bluetoothLyricsEnabled = enabled
+                        bluetoothLyricsEnabled = enabled
+                        PlaybackService.activeInstance?.refreshBluetoothLyrics()
+                    }
+                }
                 BlurAnimatedVisibility(
                     visible = floatingConfig.enabled && canDrawFloatingLyrics,
                     label = "lyrics-floating-lyrics-customize",
@@ -297,11 +263,16 @@ fun LyricsSettingsPage(
                         ),
                     ) { open("floating_lyrics") }
                 }
-                if (showHyperIslandLyricsEntry) {
-                    SettingsHighlightItem("island_lyrics") {
-                        Preference(
-                            title = tr("island_lyrics_title", "超级岛歌词"),
-                            summary = if (islandConfig.enabled) {
+                SettingsHighlightItem("island_lyrics") {
+                    Preference(
+                        title = islandLyricsTitle(),
+                        summary = when (islandConfig.effectiveProvider) {
+                            HyperIslandLyricsProvider.LIVE_UPDATE -> liveUpdateLyricsSummary()
+                            HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED -> tr(
+                                "island_lyrics_provider_hyperlyrics_enhanced",
+                                "HyperLyrics Enhanced 兼容实现",
+                            )
+                            HyperIslandLyricsProvider.AURA_PLAYER -> if (islandConfig.enabled) {
                                 tr(
                                     "island_lyrics_entry_enabled_summary",
                                     "已开启，点击配置摘要态图标、展开样式与 Shizuku 限制绕过",
@@ -311,9 +282,9 @@ fun LyricsSettingsPage(
                                     "island_lyrics_entry_summary",
                                     "在小米超级岛同步显示实时歌词，支持摘要态图标、展开卡片与可选 Shizuku 绕过",
                                 )
-                            },
-                        ) { open("island_lyrics") }
-                    }
+                            }
+                        },
+                    ) { open("island_lyrics") }
                 }
             }
         }
@@ -328,23 +299,4 @@ fun LyricsSettingsPage(
             FloatingLyricsBrandAdapter.openOverlayPermissionSettings(context)
         },
     )
-}
-
-/** 打开系统的「实时更新」授权页；没有该页面时退回到本应用的通知设置。 */
-private fun openPromotedNotificationSettings(context: Context) {
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.BAKLAVA) {
-        val promoted = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (runCatching { context.startActivity(promoted) }.isSuccess) return
-    }
-    runCatching {
-        context.startActivity(
-            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-        )
-    }
 }

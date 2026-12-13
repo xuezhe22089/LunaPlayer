@@ -22,6 +22,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Icon
+import android.icu.text.BreakIterator
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -33,6 +34,7 @@ import androidx.core.graphics.drawable.toBitmap
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.MainActivity
 import btm.m.auraplayer.R
+import btm.m.auraplayer.data.DeviceProfile
 import btm.m.auraplayer.data.HyperIslandBypassMode
 import btm.m.auraplayer.data.HyperIslandColorMode
 import btm.m.auraplayer.data.HyperIslandExpandedStyle
@@ -47,6 +49,7 @@ import btm.m.auraplayer.lyrics.ResolvedLyrics
 import btm.m.auraplayer.ui.FloatingLyricsPlaybackSnapshot
 import btm.m.auraplayer.ui.OklabThemeEngine
 import btm.m.auraplayer.ui.colorPresets
+import btm.m.auraplayer.ui.islandLyricsTitle
 import btm.m.auraplayer.ui.tr
 import btm.m.auraplayer.widget.WidgetActionReceiver
 import coil3.SingletonImageLoader
@@ -104,6 +107,7 @@ class HyperIslandLyricsController(
         private const val LEGACY_NOTIFICATION_TAG = "aura_hyper_island_lyrics"
         private const val NOTIFICATION_ID = 9008
         private const val PAUSE_HIDE_GRACE_MS = 2_400L
+        private const val LIVE_UPDATE_TEST_DURATION_MS = 15_000L
         private const val COVER_ICON_SIZE_PX = 224
         private const val APP_ICON_SIZE_PX = 192
     }
@@ -139,6 +143,7 @@ class HyperIslandLyricsController(
     @Volatile private var pausedSinceElapsedMs: Long = 0L
     @Volatile private var manualTestActive: Boolean = false
     private var lastObservedEnabled: Boolean = store.state.value.enabled
+    private var lastObservedProvider = store.state.value.effectiveProvider
 
     private var currentLyricSongKey: String? = null
     private var currentResolvedLyrics: ResolvedLyrics? = null
@@ -147,6 +152,7 @@ class HyperIslandLyricsController(
     private var coverLoadJob: Job? = null
     private var tickJob: Job? = null
     private var postJob: Job? = null
+    private var testExpiryJob: Job? = null
     private var receiversRegistered = false
 
     private var lastSignature: PostedSignature? = null
@@ -198,14 +204,22 @@ class HyperIslandLyricsController(
         scope.launch {
             store.state.collect { cfg ->
                 val turnedOff = lastObservedEnabled && !cfg.enabled
+                val provider = cfg.effectiveProvider
+                if (provider != lastObservedProvider) {
+                    lastObservedProvider = provider
+                    dismissCurrentIsland()
+                }
                 lastObservedEnabled = cfg.enabled
                 app.lyriconProviderController.setEnabled(
-                    cfg.enabled && cfg.provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED,
+                    cfg.enabled && provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED,
                 )
                 if (turnedOff) {
                     manualTestActive = false
                 }
-                if (!cfg.enabled || cfg.shizukuBypassMode == HyperIslandBypassMode.DISABLED) {
+                if (DeviceProfile.isHyperOs && (!cfg.enabled ||
+                        provider != HyperIslandLyricsProvider.AURA_PLAYER ||
+                        cfg.shizukuBypassMode == HyperIslandBypassMode.DISABLED)
+                ) {
                     HyperIslandXmsfBypass.restoreNow(app)
                 }
                 if (cfg.enabled || turnedOff) {
@@ -237,6 +251,9 @@ class HyperIslandLyricsController(
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
     }
+
+    fun canPostLiveUpdates(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+        app.getSystemService(NotificationManager::class.java)?.canPostPromotedNotifications() == true
 
     fun updateThemePrimaryColor(argb: Int) {
         val opaque = argb or 0xFF000000.toInt()
@@ -287,6 +304,8 @@ class HyperIslandLyricsController(
 
     fun dismissCurrentIsland() {
         manualTestActive = false
+        testExpiryJob?.cancel()
+        testExpiryJob = null
         postJob?.cancel()
         postJob = null
         lastSignature = null
@@ -303,12 +322,14 @@ class HyperIslandLyricsController(
      * Shizuku XMSF bypass.
      */
     suspend fun sendTestIsland(): HyperIslandPostResult {
+        val config = store.state.value
+        val provider = config.effectiveProvider
+        if (provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED) return HyperIslandPostResult.FAILED
         if (!hasNotificationPermission()) return HyperIslandPostResult.NO_NOTIFICATION_PERMISSION
         val nm = app.getSystemService(NotificationManager::class.java)
             ?: return HyperIslandPostResult.FAILED
         if (!ensureNotificationChannel(nm)) return HyperIslandPostResult.CHANNEL_DISABLED
 
-        val config = store.state.value
         val playback = currentPlaybackSnapshot()
         val song = playback?.song
         if (song != null) {
@@ -335,7 +356,7 @@ class HyperIslandLyricsController(
         }
 
         val sampleMain = tr("island_lyrics_sample_line", "风吹过夏夜的星海，旋律在此刻停驻")
-        val sampleSub = tr("island_lyrics_sample_sub", "Aura Player · 超级岛歌词预览")
+        val sampleSub = tr("island_lyrics_sample_sub", "Aura Player 歌词通知预览")
 
         val summaryText = resolveSummaryText(config, song, activeLine) ?: sampleMain
         val expandedTitle = activeLine?.text?.takeIf { it.isNotBlank() }
@@ -370,18 +391,28 @@ class HyperIslandLyricsController(
         )
 
         val bypassDuration = config.effectiveBypassDurationMs()
+            ?.takeIf { provider == HyperIslandLyricsProvider.AURA_PLAYER }
         val useBypass = bypassDuration != null && HyperIslandXmsfBypass.isBypassCapable(app)
-        val posted = withContext(Dispatchers.IO) {
-            if (useBypass) {
-                HyperIslandXmsfBypass.executeWithBypassWindow(app, bypassDuration) {
-                    postIslandNotificationSync(nm, config, input, coverIcon, isPlaying)
-                }
-            } else {
-                postIslandNotificationSync(nm, config, input, coverIcon, isPlaying)
+        val post = {
+            postIslandNotificationSync(nm, config, input, coverIcon, isPlaying, preview = true)
+        }
+        val posted = when {
+            provider == HyperIslandLyricsProvider.LIVE_UPDATE -> post()
+            useBypass -> withContext(Dispatchers.IO) {
+                HyperIslandXmsfBypass.executeWithBypassWindow(app, bypassDuration, post)
             }
+            else -> withContext(Dispatchers.IO) { post() }
         }
         if (posted) {
             manualTestActive = true
+            if (provider == HyperIslandLyricsProvider.LIVE_UPDATE) {
+                lastSignature = null
+                testExpiryJob?.cancel()
+                testExpiryJob = scope.launch {
+                    delay(LIVE_UPDATE_TEST_DURATION_MS)
+                    if (manualTestActive) dismissCurrentIsland()
+                }
+            }
         }
         return when {
             !posted -> HyperIslandPostResult.FAILED
@@ -392,7 +423,7 @@ class HyperIslandLyricsController(
 
     private fun reconcileRunningState(forceImmediate: Boolean) {
         val config = store.state.value
-        val needsAuraNotification = config.provider == HyperIslandLyricsProvider.AURA_PLAYER
+        val needsAuraNotification = config.effectiveProvider != HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED
         if (!config.enabled || (needsAuraNotification && !hasNotificationPermission())) {
             stopTickLoop()
             unregisterReceivers()
@@ -453,15 +484,16 @@ class HyperIslandLyricsController(
 
     private fun refreshIslandNotification(forceImmediate: Boolean) {
         val config = store.state.value
+        val provider = config.effectiveProvider
         if (!config.enabled) {
-            dismissCurrentIsland()
+            if (!manualTestActive) dismissCurrentIsland()
             return
         }
 
         val playback = currentPlaybackSnapshot()
         val song = playback?.song
         ensureLyricsLoaded(song)
-        if (config.provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED) {
+        if (provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED) {
             dismissCurrentIsland()
             app.lyriconProviderController.updatePlayback(
                 song = song,
@@ -513,7 +545,7 @@ class HyperIslandLyricsController(
             }
             return
         }
-        if (isPlaying) {
+        if (isPlaying && provider == HyperIslandLyricsProvider.AURA_PLAYER) {
             manualTestActive = false
         }
 
@@ -522,9 +554,11 @@ class HyperIslandLyricsController(
         } else {
             0
         }
-        val usesProgressUi = config.summaryLayout == HyperIslandSummaryLayout.LYRIC_LEFT_RING_RIGHT ||
+        val usesProgressUi = provider == HyperIslandLyricsProvider.AURA_PLAYER && (
+            config.summaryLayout == HyperIslandSummaryLayout.LYRIC_LEFT_RING_RIGHT ||
             config.smallIslandProgressRing ||
             config.expandedStyle == HyperIslandExpandedStyle.PROGRESS_CARD
+        )
         val progressBucket = if (usesProgressUi) (progressPercent / 2) * 2 else 0
 
         val summaryText = resolveSummaryText(config, song, activeLine)
@@ -579,11 +613,11 @@ class HyperIslandLyricsController(
             nextLabel = tr("next_track", "下一首"),
         )
 
-        val isInitialOrTrackChange = prev == null || trackChanged || !isIslandCurrentlyActive(nm)
         val bypassDuration = config.effectiveBypassDurationMs()
+            ?.takeIf { provider == HyperIslandLyricsProvider.AURA_PLAYER }
         val shouldBypass = bypassDuration != null &&
             HyperIslandXmsfBypass.isBypassCapable(app) &&
-            (!config.shizukuBypassInitialOnly || isInitialOrTrackChange)
+            (!config.shizukuBypassInitialOnly || prev == null || trackChanged || !isIslandCurrentlyActive(nm))
 
         lastSignature = nextSignature
         lastPostedSongKey = song.key
@@ -597,7 +631,12 @@ class HyperIslandLyricsController(
                 }
             }
         } else {
-            postIslandNotificationSync(nm, config, input, coverIcon, isPlaying)
+            val posted = postIslandNotificationSync(nm, config, input, coverIcon, isPlaying)
+            if (posted && provider == HyperIslandLyricsProvider.LIVE_UPDATE) {
+                manualTestActive = false
+                testExpiryJob?.cancel()
+                testExpiryJob = null
+            }
         }
     }
 
@@ -607,7 +646,63 @@ class HyperIslandLyricsController(
         input: HyperIslandLyricsRenderInput,
         coverIcon: Icon?,
         isPlaying: Boolean,
+        preview: Boolean = false,
     ): Boolean = runCatching {
+        val provider = config.effectiveProvider
+        val currentConfig = store.state.value
+        if (currentConfig.effectiveProvider != provider || (!preview && !currentConfig.enabled)) return false
+        val openPlayerIntent = PendingIntent.getActivity(
+            app,
+            9100,
+            Intent(app, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_MEDIA_PLAYER)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = Notification.Builder(app, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_media_lyrics_on)
+            .setContentTitle(input.expandedTitle)
+            .setContentText(input.expandedContent)
+            .setContentIntent(openPlayerIntent)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setCategory(Notification.CATEGORY_STATUS)
+        if (provider == HyperIslandLyricsProvider.LIVE_UPDATE) {
+            val expandedText = listOf(input.expandedTitle, input.expandedContent).distinct().joinToString("\n")
+            builder.setStyle(
+                Notification.BigTextStyle().setBigContentTitle(input.shortTrackTitle).bigText(expandedText),
+            )
+            if (coverIcon != null) builder.setLargeIcon(coverIcon)
+            if (preview) {
+                builder.setTimeoutAfter(LIVE_UPDATE_TEST_DURATION_MS)
+            } else {
+                builder.addAction(playPauseAction(input, isPlaying))
+                builder.addAction(nextTrackAction(input))
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && (isPlaying || preview)) {
+                builder.setRequestPromotedOngoing(true)
+                builder.setShortCriticalText(liveUpdateChipText(input.summaryText))
+            }
+        } else {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            builder.addExtras(buildHyperOsExtras(config, input, coverIcon, isPlaying))
+            if (config.expandedStyle == HyperIslandExpandedStyle.PROGRESS_CARD) {
+                builder.setProgress(100, input.progressPercent, false)
+            }
+        }
+        nm.notify(NOTIFICATION_ID, builder.build())
+        mutableIslandPosted.value = true
+        true
+    }.getOrDefault(false)
+
+    private fun buildHyperOsExtras(
+        config: HyperIslandLyricsConfig,
+        input: HyperIslandLyricsRenderInput,
+        coverIcon: Icon?,
+        isPlaying: Boolean,
+    ): Bundle {
         val appIcon = getOrCreateAppIcon()
         val summaryIcon = when (config.leftIconMode) {
             HyperIslandLeftIconMode.SONG_COVER -> coverIcon ?: appIcon
@@ -624,41 +719,11 @@ class HyperIslandLyricsController(
         }
 
         val actions = Bundle().apply {
-            val playPauseIntent = Intent(app, HyperIslandLyricsActionReceiver::class.java)
-                .setAction(HyperIslandLyricsActionReceiver.ACTION_PLAY_PAUSE)
-                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-            val playPausePending = PendingIntent.getBroadcast(
-                app,
-                9101,
-                playPauseIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            val playPauseIcon = Icon.createWithResource(
-                app,
-                if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play,
-            )
-            putParcelable(
-                HYPER_ISLAND_ACTION_PLAY_PAUSE,
-                Notification.Action.Builder(playPauseIcon, input.playPauseLabel, playPausePending).build(),
-            )
-
-            val nextIntent = Intent(app, HyperIslandLyricsActionReceiver::class.java)
-                .setAction(HyperIslandLyricsActionReceiver.ACTION_NEXT)
-                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-            val nextPending = PendingIntent.getBroadcast(
-                app,
-                9102,
-                nextIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            val nextIcon = Icon.createWithResource(app, R.drawable.ic_player_next)
-            putParcelable(
-                HYPER_ISLAND_ACTION_NEXT,
-                Notification.Action.Builder(nextIcon, input.nextLabel, nextPending).build(),
-            )
+            putParcelable(HYPER_ISLAND_ACTION_PLAY_PAUSE, playPauseAction(input, isPlaying))
+            putParcelable(HYPER_ISLAND_ACTION_NEXT, nextTrackAction(input))
         }
 
-        val extras = Bundle().apply {
+        return Bundle().apply {
             putString("miui.focus.param", payload)
             putBundle("miui.focus.pics", pics)
             putBundle("miui.focus.actions", actions)
@@ -667,49 +732,54 @@ class HyperIslandLyricsController(
                 putString("miui.effect.src", HYPER_ISLAND_OUTER_GLOW_EFFECT)
             }
         }
+    }
 
-        val openPlayerIntent = PendingIntent.getActivity(
-            app,
-            9100,
-            Intent(app, MainActivity::class.java)
-                .setAction(MainActivity.ACTION_MEDIA_PLAYER)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    private fun playPauseAction(input: HyperIslandLyricsRenderInput, isPlaying: Boolean) =
+        playbackAction(
+            HyperIslandLyricsActionReceiver.ACTION_PLAY_PAUSE, 9101,
+            if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play,
+            input.playPauseLabel,
         )
 
-        val notification = Notification.Builder(app, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_media_lyrics_on)
-            .setContentTitle(input.expandedTitle)
-            .setContentText(input.expandedContent)
-            .setContentIntent(openPlayerIntent)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-            .setOnlyAlertOnce(true)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setCategory(Notification.CATEGORY_STATUS)
-            .addExtras(extras)
-            .apply {
-                if (config.expandedStyle == HyperIslandExpandedStyle.PROGRESS_CARD) {
-                    setProgress(100, input.progressPercent, false)
-                }
-            }
-            .build()
+    private fun nextTrackAction(input: HyperIslandLyricsRenderInput) = playbackAction(
+        HyperIslandLyricsActionReceiver.ACTION_NEXT, 9102, R.drawable.ic_player_next, input.nextLabel,
+    )
 
-        nm.notify(NOTIFICATION_ID, notification)
-        mutableIslandPosted.value = true
-        true
-    }.getOrDefault(false)
+    private fun playbackAction(action: String, requestCode: Int, icon: Int, label: String): Notification.Action {
+        val intent = Intent(app, HyperIslandLyricsActionReceiver::class.java)
+            .setAction(action)
+            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        val pendingIntent = PendingIntent.getBroadcast(
+            app,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Action.Builder(Icon.createWithResource(app, icon), label, pendingIntent).build()
+    }
+
+    private fun liveUpdateChipText(summary: String): String {
+        val text = summary.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        val breaks = BreakIterator.getCharacterInstance().apply { setText(text) }
+        val cutoff = breaks.next(6)
+        return if (cutoff == BreakIterator.DONE || cutoff == text.length || breaks.next() == text.length) {
+            text
+        } else {
+            text.substring(0, cutoff).trimEnd() + "…"
+        }
+    }
 
     private fun ensureNotificationChannel(nm: NotificationManager): Boolean {
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
         val existing = nm.getNotificationChannel(CHANNEL_ID)
+        val title = islandLyricsTitle()
         if (existing == null) {
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
-                    tr("island_lyrics_title", "超级岛歌词"),
-                    NotificationManager.IMPORTANCE_HIGH,
+                    title,
+                    if (DeviceProfile.isHyperOs) NotificationManager.IMPORTANCE_HIGH
+                    else NotificationManager.IMPORTANCE_DEFAULT,
                 ).apply {
                     setSound(null, null)
                     enableVibration(false)
@@ -718,8 +788,11 @@ class HyperIslandLyricsController(
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 },
             )
+        } else if (existing.name.toString() != title) {
+            existing.name = title
+            nm.createNotificationChannel(existing)
         }
-        val channel = nm.getNotificationChannel(CHANNEL_ID) ?: return false
+        val channel = existing ?: nm.getNotificationChannel(CHANNEL_ID) ?: return false
         return channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
@@ -771,7 +844,7 @@ class HyperIslandLyricsController(
         val base = snapshot.positionMs.coerceAtLeast(0L)
         if (!snapshot.isPlaying) return base
         val elapsedDelta = (SystemClock.elapsedRealtime() - snapshot.capturedElapsedMs).coerceAtLeast(0L)
-        val raw = base + (elapsedDelta * snapshot.playbackSpeed.coerceAtLeast(0.1f)).toLong()
+        val raw = base + (elapsedDelta * snapshot.playbackSpeed.coerceAtLeast(0.01f)).toLong()
         return if (snapshot.durationMs > 0L) raw.coerceIn(0L, snapshot.durationMs) else raw
     }
 

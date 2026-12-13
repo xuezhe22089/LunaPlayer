@@ -832,7 +832,7 @@ private fun rememberQqCloudSectionState(model: AuraViewModel): QqCloudSectionSta
     }
 }
 
-/** 落雪音源管理：导入、启停、检查与删除用户自建的 LX 自定义源。 */
+/** 私有音源管理：导入、启停、检查与删除用户自建的 LX 兼容自定义源。 */
 private fun LazyListScope.lxSourceItems(
     model: AuraViewModel,
     sources: List<btm.m.auraplayer.data.LxSource>,
@@ -843,12 +843,12 @@ private fun LazyListScope.lxSourceItems(
     onDelete: (String) -> Unit,
 ) {
     item(key = "lx_notice") {
-        Group(tr("lx_sources", "落雪音源")) {
+        Group(tr("lx_sources", "私有音源")) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     tr(
                         "lx_notice_body",
-                        "落雪自定义源只负责把歌曲解析为播放地址，不提供搜索。搜索仍由网易云、QQ 音乐或波点音乐完成；导入的脚本仅在本机运行，请只导入可信来源。",
+                        "私有音源只负责把歌曲解析为播放地址，不提供搜索。搜索仍由网易云、QQ 音乐或波点音乐完成；导入的脚本仅在本机运行，请只导入可信来源。",
                     ),
                     style = MiuixTheme.textStyles.body2,
                 )
@@ -858,12 +858,12 @@ private fun LazyListScope.lxSourceItems(
     }
     item(key = "lx_import") {
         Group(tr("import_source", "导入音源")) {
-            Preference(tr("lx_import_url", "从 URL 导入"), tr("lx_import_url_summary", "粘贴以 .js 结尾的落雪音源直链"), onClick = onImportUrl)
+            Preference(tr("lx_import_url", "从 URL 导入"), tr("lx_import_url_summary", "粘贴以 .js 结尾的私有音源直链"), onClick = onImportUrl)
             Preference(tr("lx_import_file", "从本地文件导入"), tr("lx_import_file_summary", "选择 UTF-8 编码的 .js 音源脚本"), onClick = onImportFile)
         }
     }
     item(key = "lx_search_platform") {
-        Group(tr("lx_search_catalog", "落雪搜索目录")) {
+        Group(tr("lx_search_catalog", "私有音源搜索目录")) {
             val platforms = LxPlatforms.SEARCHABLE
             GlassDropdownPreference(
                 title = tr("lx_search_platform", "搜索平台"),
@@ -876,7 +876,7 @@ private fun LazyListScope.lxSourceItems(
     if (sources.isEmpty()) {
         item(key = "lx_empty") {
             Text(
-                tr("lx_empty", "还没有导入音源。导入并启用后，在搜索设置中选择「落雪音源」即可使用。"),
+                tr("lx_empty", "还没有导入音源。导入并启用后，在搜索设置中选择「私有音源」即可使用。"),
                 style = MiuixTheme.textStyles.body2,
                 modifier = Modifier.padding(20.dp),
             )

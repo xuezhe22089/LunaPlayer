@@ -2,12 +2,10 @@
 package btm.m.auraplayer.data
 
 import android.content.Context
-import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
-import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class HyperIslandLeftIconMode {
@@ -44,6 +42,7 @@ enum class HyperIslandBypassMode {
 enum class HyperIslandLyricsProvider {
     AURA_PLAYER,
     HYPERLYRICS_ENHANCED,
+    LIVE_UPDATE,
 }
 
 internal const val HYPER_ISLAND_MAX_CHARS_MIN = 6
@@ -61,15 +60,6 @@ internal const val HYPER_ISLAND_BYPASS_STANDARD_MS = 100L
 internal const val HYPER_ISLAND_BYPASS_AGGRESSIVE_MS = 500L
 
 internal const val HYPER_ISLAND_DEFAULT_CUSTOM_COLOR = 0xFF3482FF.toInt()
-
-/**
- * Strictly checks whether Build.BRAND is Xiaomi or Redmi (case-insensitive)
- * to gate visibility of the HyperOS Super Island lyrics settings entry.
- */
-fun isXiaomiOrRedmiBrand(brand: String = Build.BRAND.orEmpty()): Boolean {
-    val normalized = brand.trim().lowercase(Locale.US)
-    return normalized == "xiaomi" || normalized == "redmi"
-}
 
 data class HyperIslandLyricsConfig(
     val enabled: Boolean = false,
@@ -94,6 +84,9 @@ data class HyperIslandLyricsConfig(
     val shizukuBypassDurationMs: Int = HYPER_ISLAND_BYPASS_DURATION_DEFAULT_MS,
     val shizukuBypassInitialOnly: Boolean = false,
 ) {
+    internal val effectiveProvider: HyperIslandLyricsProvider
+        get() = if (DeviceProfile.isHyperOs) provider else HyperIslandLyricsProvider.LIVE_UPDATE
+
     fun normalized(): HyperIslandLyricsConfig = copy(
         customColor = customColor or 0xFF000000.toInt(),
         maxSummaryChars = maxSummaryChars.coerceIn(HYPER_ISLAND_MAX_CHARS_MIN, HYPER_ISLAND_MAX_CHARS_MAX),

@@ -166,7 +166,7 @@ internal class LxRuntime(context: Context?) : LxScriptEngine {
 
     override fun call(source: String, action: String, info: JSONObject, timeoutMs: Long): String? {
         synchronized(this) {
-            val instance = js ?: throw LxException("落雪音源未载入")
+            val instance = js ?: throw LxException("私有音源未载入")
             val payload = JSONObject().put("source", source).put("action", action).put("info", info).toString()
             val previous = instance.evaluationTimeoutMillis
             instance.evaluationTimeoutMillis = timeoutMs

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -30,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import btm.m.auraplayer.AuraApplication
+import btm.m.auraplayer.data.DeviceProfile
 import btm.m.auraplayer.data.HYPER_ISLAND_BYPASS_DURATION_DEFAULT_MS
 import btm.m.auraplayer.data.HYPER_ISLAND_BYPASS_DURATION_MAX_MS
 import btm.m.auraplayer.data.HYPER_ISLAND_BYPASS_DURATION_MIN_MS
@@ -43,7 +43,9 @@ import btm.m.auraplayer.data.HyperIslandBypassMode
 import btm.m.auraplayer.data.HyperIslandColorMode
 import btm.m.auraplayer.data.HyperIslandExpandedStyle
 import btm.m.auraplayer.data.HyperIslandLeftIconMode
+import btm.m.auraplayer.data.HyperIslandLyricsConfig
 import btm.m.auraplayer.data.HyperIslandLyricsProvider
+import btm.m.auraplayer.data.HyperIslandLyricsSettings
 import btm.m.auraplayer.data.HyperIslandSummaryLayout
 import btm.m.auraplayer.playback.HyperIslandPostResult
 import btm.m.auraplayer.playback.HyperIslandXmsfBypass
@@ -56,6 +58,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+internal fun islandLyricsTitle(): String = if (DeviceProfile.isHyperOs) {
+    tr("island_lyrics_title", "超级岛歌词")
+} else {
+    tr("island_lyrics_generic_title", "歌词岛")
+}
+
+internal fun liveUpdateLyricsSummary(): String = tr(
+    "island_lyrics_live_update_summary", "通过 Android 实时通知逐句显示当前歌词",
+)
+
 @Composable
 fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
     val context = LocalContext.current
@@ -64,6 +76,10 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
     val controller = app.hyperIslandLyricsController
     val privilegeManager = app.rearPrivilege
     val config by store.state.collectAsState()
+    val provider = config.effectiveProvider
+    val isAuraProvider = provider == HyperIslandLyricsProvider.AURA_PLAYER
+    val isLiveUpdate = provider == HyperIslandLyricsProvider.LIVE_UPDATE
+    val supportsPromotion = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
     val previewColor by store.previewColor.collectAsState()
     val privilegeState by privilegeManager.state.collectAsState()
     val bypassActive by HyperIslandXmsfBypass.active.collectAsState()
@@ -73,10 +89,11 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
     val scope = rememberCoroutineScope()
 
     var hasNotifPerm by remember { mutableStateOf(controller.hasNotificationPermission()) }
-    var protocolVersion by remember { mutableIntStateOf(queryHyperFocusProtocolVersion(context)) }
+    var canPostLiveUpdates by remember { mutableStateOf(controller.canPostLiveUpdates()) }
+    var protocolVersion by remember { mutableIntStateOf(0) }
     var hasFocusPerm by remember { mutableStateOf<Boolean?>(null) }
-    var shizukuBinder by remember { mutableStateOf(HyperIslandXmsfBypass.hasShizukuBinder()) }
-    var shizukuReady by remember { mutableStateOf(HyperIslandXmsfBypass.isShizukuReady()) }
+    var shizukuBinder by remember { mutableStateOf(false) }
+    var shizukuReady by remember { mutableStateOf(false) }
     var pendingEnableAfterPerm by remember { mutableStateOf(false) }
     var sendingTest by remember { mutableStateOf(false) }
 
@@ -94,6 +111,9 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
 
     fun refreshEnvironment() {
         hasNotifPerm = controller.hasNotificationPermission()
+        canPostLiveUpdates = controller.canPostLiveUpdates()
+        controller.notifyPlaybackChanged()
+        if (!isAuraProvider) return
         protocolVersion = queryHyperFocusProtocolVersion(context)
         shizukuBinder = HyperIslandXmsfBypass.hasShizukuBinder()
         shizukuReady = HyperIslandXmsfBypass.isShizukuReady()
@@ -105,11 +125,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
         }
     }
 
-    LaunchedEffect(Unit) {
-        refreshEnvironment()
-    }
-
-    LifecycleResumeEffect(Unit) {
+    LifecycleResumeEffect(provider) {
         refreshEnvironment()
         onPauseOrDispose {}
     }
@@ -127,6 +143,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
     val providerLabels = listOf(
         tr("island_lyrics_provider_aura", "Aura Player 自有实现"),
         tr("island_lyrics_provider_hyperlyrics_enhanced", "HyperLyrics Enhanced 兼容实现"),
+        tr("island_lyrics_provider_live_update", "Android 实时通知（Live Updates）"),
     )
     val summaryLayoutLabels = listOf(
         tr("island_lyrics_layout_icon_lyric", "左图标 + 右歌词"),
@@ -175,7 +192,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
         contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item("island_lyrics_provider") {
+        if (DeviceProfile.isHyperOs) item("island_lyrics_provider") {
             SeamlessCard(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 26.dp,
@@ -184,7 +201,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                 GlassDropdownPreference(
                     title = tr("island_lyrics_provider", "超级岛歌词实现"),
                     items = providerLabels,
-                    selectedIndex = config.provider.ordinal,
+                    selectedIndex = provider.ordinal,
                     backdrop = backdrop,
                 ) { index ->
                     store.update { it.copy(provider = HyperIslandLyricsProvider.entries[index]) }
@@ -200,8 +217,8 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                 insideMargin = PaddingValues(0.dp),
             ) {
                 SwitchPreference(
-                    title = tr("island_lyrics_title", "超级岛歌词"),
-                    summary = when (config.provider) {
+                    title = islandLyricsTitle(),
+                    summary = when (provider) {
                         HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED -> tr(
                             "island_lyrics_provider_hyperlyrics_enhanced_summary",
                             "当前以 Lyricon Provider 身份向 Lyricon Central 注册，向 HyperLyrics Enhanced 提供 Aura Player 歌词。",
@@ -217,14 +234,19 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                             "需要授予通知权限后才能向小米超级岛投放歌词通知",
                         )
                         }
+                        HyperIslandLyricsProvider.LIVE_UPDATE -> if (hasNotifPerm) {
+                            liveUpdateLyricsSummary()
+                        } else {
+                            tr("island_lyrics_live_update_needs_permission", "允许 Aura Player 发送通知后，歌词才会显示")
+                        }
                     },
                     checked = config.enabled &&
-                        (config.provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED || hasNotifPerm),
+                        (provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED || hasNotifPerm),
                 ) { checked ->
                     if (!checked) {
                         pendingEnableAfterPerm = false
                         store.update { it.copy(enabled = false) }
-                    } else if (config.provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED) {
+                    } else if (provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED) {
                         store.update { it.copy(enabled = true) }
                     } else if (controller.hasNotificationPermission()) {
                         hasNotifPerm = true
@@ -242,7 +264,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
         // Lyricon Provider connection state is shown only in HyperLyrics Enhanced mode.
         item("island_lyrics_status_group") {
             BlurAnimatedVisibility(
-                visible = config.enabled && config.provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED,
+                visible = config.enabled && provider == HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED,
                 label = "lyricon-provider-status",
             ) {
                 Group(tr("lyricon_provider_group", "HyperLyrics Enhanced / Lyricon 状态")) {
@@ -260,20 +282,31 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
             }
 
             BlurAnimatedVisibility(
-                visible = config.provider == HyperIslandLyricsProvider.AURA_PLAYER,
+                visible = isAuraProvider || isLiveUpdate,
                 label = "aura-island-status-and-test",
             ) {
             Group(tr("island_lyrics_group_status", "设备状态与测试")) {
-                Preference(
-                    title = tr("island_lyrics_env_title", "超级岛环境检测"),
-                    summary = "$protocolLabel\n$focusPermLabel",
-                ) {
-                    refreshEnvironment()
-                    Toast.makeText(
-                        context,
-                        tr("island_lyrics_env_refreshed", "已刷新超级岛环境状态"),
-                        Toast.LENGTH_SHORT,
-                    ).show()
+                if (isAuraProvider) {
+                    Preference(
+                        title = tr("island_lyrics_env_title", "超级岛环境检测"),
+                        summary = "$protocolLabel\n$focusPermLabel",
+                    ) {
+                        refreshEnvironment()
+                        Toast.makeText(
+                            context,
+                            tr("island_lyrics_env_refreshed", "已刷新超级岛环境状态"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                } else if (isLiveUpdate) {
+                    Preference(
+                        title = tr("island_lyrics_provider_live_update", "Android 实时通知（Live Updates）"),
+                        summary = when {
+                            !supportsPromotion -> tr("island_lyrics_live_update_legacy", "歌词显示在通知栏。状态栏歌词需要 Android 16 或更高版本")
+                            !canPostLiveUpdates -> tr("island_lyrics_live_update_disabled", "歌词显示在通知栏。点击前往系统设置，允许在状态栏显示实时通知")
+                            else -> tr("island_lyrics_live_update_allowed", "系统已允许实时通知。点击管理显示权限")
+                        },
+                    ) { openNotificationSettings(context, promotion = supportsPromotion) }
                 }
 
                 if (!hasNotifPerm) {
@@ -290,13 +323,13 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                 }
 
                 Preference(
-                    title = tr("island_lyrics_test_send", "立即发送测试上岛"),
+                    title = tr("island_lyrics_test_send", "发送测试歌词通知"),
                     summary = if (sendingTest) {
-                        tr("island_lyrics_test_sending", "正在投放测试歌词到超级岛…")
+                        tr("island_lyrics_test_sending", "正在发送测试歌词通知…")
                     } else {
                         tr(
                             "island_lyrics_test_send_summary",
-                            "使用当前样式与设置立即推送一条超级岛歌词通知，便于验证效果",
+                            "发送一条测试通知，查看当前的歌词显示效果",
                         )
                     },
                     enabled = !sendingTest,
@@ -314,10 +347,10 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                         val result = controller.sendTestIsland()
                         sendingTest = false
                         val message = when (result) {
-                            HyperIslandPostResult.POSTED -> tr("island_lyrics_test_sent", "已尝试投放超级岛歌词")
+                            HyperIslandPostResult.POSTED -> tr("island_lyrics_test_sent", "已发送测试歌词通知")
                             HyperIslandPostResult.POSTED_WITH_BYPASS -> tr("island_lyrics_test_sent_bypass", "已触发 Shizuku 绕过并投放超级岛歌词")
                             HyperIslandPostResult.NO_NOTIFICATION_PERMISSION -> tr("island_lyrics_test_no_perm", "请先授予通知权限")
-                            HyperIslandPostResult.CHANNEL_DISABLED -> tr("island_lyrics_test_channel_disabled", "超级岛歌词通知渠道已被系统关闭，请先在通知管理中开启")
+                            HyperIslandPostResult.CHANNEL_DISABLED -> tr("island_lyrics_test_channel_disabled", "歌词通知渠道已关闭，请在系统通知设置中开启")
                             HyperIslandPostResult.FAILED -> tr("island_lyrics_test_failed", "投放失败，请检查通知权限与通道状态")
                         }
                         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -329,13 +362,13 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                     label = "island-lyrics-dismiss-btn",
                 ) {
                     Preference(
-                        title = tr("island_lyrics_dismiss_now", "撤下当前超级岛歌词"),
-                        summary = tr("island_lyrics_dismiss_now_summary", "立即清除当前正在显示的超级岛歌词通知"),
+                        title = tr("island_lyrics_dismiss_now", "撤下当前歌词通知"),
+                        summary = tr("island_lyrics_dismiss_now_summary", "清除当前显示的歌词通知"),
                     ) {
                         controller.dismissCurrentIsland()
                         Toast.makeText(
                             context,
-                            tr("island_lyrics_dismissed", "已撤下当前超级岛歌词"),
+                            tr("island_lyrics_dismissed", "已撤下当前歌词通知"),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -347,7 +380,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
         // Appearance: Summary & Expanded customization
         item("island_lyrics_appearance_group") {
             BlurAnimatedVisibility(
-                visible = config.provider == HyperIslandLyricsProvider.AURA_PLAYER,
+                visible = isAuraProvider,
                 label = "aura-island-appearance-settings",
             ) {
             Group(tr("island_lyrics_group_appearance", "摘要态与展开态")) {
@@ -441,27 +474,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                     store.update { it.copy(maxSummaryChars = value.roundToInt()) }
                 }
 
-                SwitchPreference(
-                    title = tr("island_lyrics_show_translation", "展开态优先显示翻译 / 音译"),
-                    summary = tr(
-                        "island_lyrics_show_translation_summary",
-                        "展开超级岛时在副标题优先展示译文或发音，无译文时显示歌手与曲名",
-                    ),
-                    checked = config.showTranslation,
-                ) { checked ->
-                    store.update { it.copy(showTranslation = checked) }
-                }
-
-                SwitchPreference(
-                    title = tr("island_lyrics_prefer_translation_summary", "摘要态优先显示翻译"),
-                    summary = tr(
-                        "island_lyrics_prefer_translation_summary_desc",
-                        "开启后大岛胶囊优先展示当前句译文，方便快速浏览外语歌词含义",
-                    ),
-                    checked = config.preferTranslationInSummary,
-                ) { checked ->
-                    store.update { it.copy(preferTranslationInSummary = checked) }
-                }
+                IslandTranslationPreferences(config, store)
 
                 SwitchPreference(
                     title = tr("island_lyrics_first_float", "首次上岛自动展开"),
@@ -491,15 +504,17 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
         // Display behavior card
         item("island_lyrics_behavior_group") {
             BlurAnimatedVisibility(
-                visible = config.provider == HyperIslandLyricsProvider.AURA_PLAYER,
+                visible = isAuraProvider || isLiveUpdate,
                 label = "aura-island-behavior-settings",
             ) {
             Group(tr("island_lyrics_group_behavior", "显示与刷新行为")) {
+                if (isLiveUpdate) IslandTranslationPreferences(config, store)
+
                 SwitchPreference(
                     title = tr("island_lyrics_hide_in_app", "应用内自动隐藏"),
                     summary = tr(
                         "island_lyrics_hide_in_app_summary",
-                        "处于 Aura Player 前台界面时自动撤下超级岛歌词，切后台后恢复",
+                        "Aura Player 在前台时撤下歌词通知，切到后台后恢复",
                     ),
                     checked = config.hideInApp,
                 ) { checked ->
@@ -510,7 +525,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                     title = tr("island_lyrics_hide_when_paused", "暂停播放时自动撤下"),
                     summary = tr(
                         "island_lyrics_hide_when_paused_summary",
-                        "暂停片刻后自动收回超级岛通知，恢复播放时重新上岛",
+                        "暂停片刻后撤下歌词通知，恢复播放后重新显示",
                     ),
                     checked = config.hideWhenPaused,
                 ) { checked ->
@@ -521,7 +536,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
                     title = tr("island_lyrics_fallback_track", "无歌词时显示歌名与歌手"),
                     summary = tr(
                         "island_lyrics_fallback_track_summary",
-                        "纯音乐或未匹配到时间轴歌词时，以当前歌曲信息保持上岛",
+                        "纯音乐或没有时间轴歌词时，显示当前歌曲信息",
                     ),
                     checked = config.fallbackToTrackInfo,
                 ) { checked ->
@@ -545,7 +560,7 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
         // Optional Shizuku restriction bypass card (NoRootIsland-style)
         item("island_lyrics_shizuku_group") {
             BlurAnimatedVisibility(
-                visible = config.provider == HyperIslandLyricsProvider.AURA_PLAYER,
+                visible = isAuraProvider,
                 label = "aura-island-shizuku-settings",
             ) {
             Group(tr("island_lyrics_group_shizuku", "Shizuku 限制绕过（可选）")) {
@@ -639,7 +654,38 @@ fun HyperIslandLyricsSettingsPage(padding: PaddingValues) {
     }
 }
 
-private fun openNotificationSettings(context: Context) {
+@Composable
+private fun IslandTranslationPreferences(config: HyperIslandLyricsConfig, store: HyperIslandLyricsSettings) {
+    SwitchPreference(
+        title = tr("island_lyrics_show_translation", "展开态优先显示翻译 / 音译"),
+        summary = tr(
+            "island_lyrics_show_translation_summary",
+            "展开时优先展示译文或音译，无译文时显示歌手与曲名",
+        ),
+        checked = config.showTranslation,
+    ) { checked ->
+        store.update { it.copy(showTranslation = checked) }
+    }
+
+    SwitchPreference(
+        title = tr("island_lyrics_prefer_translation_summary", "摘要态优先显示翻译"),
+        summary = tr(
+            "island_lyrics_prefer_translation_summary_desc",
+            "状态栏胶囊优先展示当前句译文",
+        ),
+        checked = config.preferTranslationInSummary,
+    ) { checked ->
+        store.update { it.copy(preferTranslationInSummary = checked) }
+    }
+}
+
+private fun openNotificationSettings(context: Context, promotion: Boolean = false) {
+    if (promotion && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+        val promotionIntent = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(promotionIntent) }.isSuccess) return
+    }
     val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

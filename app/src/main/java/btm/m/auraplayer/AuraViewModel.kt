@@ -574,7 +574,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: tr("lx_import_failed", "落雪音源导入失败")
+                error = e.message ?: tr("lx_import_failed", "私有音源导入失败")
                 onResult(false, "")
             }
         }
@@ -589,7 +589,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: tr("lx_update_failed", "落雪音源更换失败")
+                error = e.message ?: tr("lx_update_failed", "私有音源更换失败")
                 onResult(false, "")
             }
         }
@@ -603,7 +603,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: tr("lx_import_failed", "落雪音源导入失败")
+                error = e.message ?: tr("lx_import_failed", "私有音源导入失败")
                 onResult(false, "")
             }
         }
@@ -617,7 +617,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: tr("lx_check_failed", "落雪音源检查失败")
+                error = e.message ?: tr("lx_check_failed", "私有音源检查失败")
                 onResult(false)
             }
         }
@@ -2248,6 +2248,22 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         searchCloud = if (SearchContentScope.LOCAL !in allowed && cloudEnabled) true else nextCloud
         searchCategory = availableSearchCategory(searchCategory, searchCloud)
         submitSearch()
+    }
+
+    /** 搜索页第二排的平台切换：写回默认检索源，并立即用当前关键词重搜。 */
+    fun changeSearchSource(source: String) {
+        if (!cloudEnabled) return
+        if (!searchCloud) searchCloud = true
+        val activeBefore = activeSearchSource
+        val storedBefore = settings.value.cloudSearchSource
+        searchSourceOverride = null
+        searchCategory = availableSearchCategory(searchCategory, true)
+        if (storedBefore != source) {
+            // 设置变更会走既有链路重新提交搜索，这里不再重复调用。
+            updateSettings { it.copy(cloudSearchSource = source) }
+        } else if (activeBefore != source) {
+            submitSearch()
+        }
     }
     private fun availableSearchCategory(category: SearchCategory, cloud: Boolean): SearchCategory {
         val appearance = settings.value

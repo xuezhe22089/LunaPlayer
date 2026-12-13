@@ -443,9 +443,11 @@ data class Appearance(
     val qqShowVipBadge: Boolean = false,
     val cloudShowVipLevel: Boolean = false,
     /** 车载蓝牙歌词：把 MediaMetadata.title 换成当前歌词行。 */
-    val bluetoothLyricEnabled: Boolean = false,
+    val bluetoothLyricEnabled: Boolean = true,
     /** 状态栏歌词胶囊：仅 Android 16+ 生效。 */
-    val statusBarCapsuleEnabled: Boolean = false,
+    val statusBarCapsuleEnabled: Boolean = true,
+    /** 胶囊与播放通知合并：只保留一条通知，默认开启。 */
+    val statusBarCapsuleMerged: Boolean = true,
     val localAvatarPath: String = "",
     val localUserName: String = "",
     val localHomeSignature: String = "",
@@ -569,6 +571,17 @@ class AuraSettings(context: Context) {
     private val appContext = context.applicationContext
     var previewColor by mutableStateOf<Int?>(null)
     private val prefs = context.getSharedPreferences("aura.settings", Context.MODE_PRIVATE)
+    init {
+        // 首次升级到自动歌词显示方案时，默认落到「合并显示」。
+        if (!prefs.getBoolean("lyricsDisplayPresetV1", false)) {
+            prefs.edit()
+                .putBoolean("bluetoothLyricEnabled", true)
+                .putBoolean("statusBarCapsuleEnabled", true)
+                .putBoolean("statusBarCapsuleMerged", true)
+                .putBoolean("lyricsDisplayPresetV1", true)
+                .apply()
+        }
+    }
     var value by mutableStateOf(read()); private set
     private fun read(): Appearance {
         val legacyRefraction = prefs.getInt("localBannerGlassRefraction", 100).coerceIn(0, 200)
@@ -652,8 +665,9 @@ class AuraSettings(context: Context) {
                 prefs.getBoolean("neteaseShowCloudUpload", false),
             qqShowVipBadge = prefs.getBoolean("qqShowVipBadge", false),
             cloudShowVipLevel = prefs.getBoolean("cloudShowVipLevel", false),
-            bluetoothLyricEnabled = prefs.getBoolean("bluetoothLyricEnabled", false),
-            statusBarCapsuleEnabled = prefs.getBoolean("statusBarCapsuleEnabled", false),
+            bluetoothLyricEnabled = prefs.getBoolean("bluetoothLyricEnabled", true),
+            statusBarCapsuleEnabled = prefs.getBoolean("statusBarCapsuleEnabled", true),
+            statusBarCapsuleMerged = prefs.getBoolean("statusBarCapsuleMerged", true),
             localAvatarPath = prefs.getString("localAvatarPath", "").orEmpty(),
             localUserName = prefs.getString("localUserName", "").orEmpty(),
             localHomeSignature = prefs.getString("localHomeSignature", "").orEmpty(),
@@ -749,6 +763,7 @@ class AuraSettings(context: Context) {
             .putBoolean("cloudShowVipLevel", v.cloudShowVipLevel)
             .putBoolean("bluetoothLyricEnabled", v.bluetoothLyricEnabled)
             .putBoolean("statusBarCapsuleEnabled", v.statusBarCapsuleEnabled)
+            .putBoolean("statusBarCapsuleMerged", v.statusBarCapsuleMerged)
             .putString("localAvatarPath", v.localAvatarPath)
             .putString("localUserName", v.localUserName)
             .putString("localHomeSignature", v.localHomeSignature)

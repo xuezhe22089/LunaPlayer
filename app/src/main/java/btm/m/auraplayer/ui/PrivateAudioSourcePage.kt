@@ -347,7 +347,7 @@ internal fun PrivateAudioSourcePage(
                     Text(
                         text = tr(
                             "private_source_empty",
-                            "尚未导入私有音源。导入并启用落雪协议兼容的 .js 脚本后，即可按四档调度策略自动参与播放与下载解析。",
+                            "尚未导入私有音源。导入并启用兼容 LX 自定义源协议的 .js 脚本后，即可按四档调度策略自动参与播放与下载解析。",
                         ),
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -454,7 +454,7 @@ internal fun PrivateAudioSourcePage(
     AuraInputSheet(
         show = pasteSheetOpen,
         title = tr("private_source_import_paste", "粘贴脚本代码导入"),
-        summary = tr("private_source_paste_hint", "粘贴落雪协议兼容的 JavaScript 源码。留空名称时将自动从头部 @name 注释识别。"),
+        summary = tr("private_source_paste_hint", "粘贴兼容 LX 自定义源协议的 JavaScript 源码。留空名称时将自动从头部 @name 注释识别。"),
         initiallyExpanded = true,
         onDismissRequest = { if (!pasteImporting) pasteSheetOpen = false },
         confirmEnabled = !pasteImporting && pasteCodeInput.isNotBlank(),

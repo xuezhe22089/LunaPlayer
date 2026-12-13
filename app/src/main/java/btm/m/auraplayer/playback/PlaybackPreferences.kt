@@ -34,6 +34,11 @@ class PlaybackPreferences(context: Context) {
             ?: StreamQuality.HIGH
         set(value) { prefs.edit().putString("lx_quality", value.level).apply() }
 
+    /** 蓝牙歌词：只在连接蓝牙车机/音响时把当前歌词行写进曲目标题。 */
+    var bluetoothLyricsEnabled: Boolean
+        get() = prefs.getBoolean("bluetooth_lyrics_enabled", false)
+        set(value) { prefs.edit().putBoolean("bluetooth_lyrics_enabled", value).apply() }
+
     fun defaultQualityFor(isQq: Boolean): StreamQuality = if (isQq) qqQuality else neteaseQuality
     /** Maximum stream quality allowed on metered (cellular) networks; null means follow [quality]. */
     var cellularQuality: StreamQuality?

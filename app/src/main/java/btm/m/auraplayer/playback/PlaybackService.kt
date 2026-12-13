@@ -77,6 +77,10 @@ class PlaybackService : MediaSessionService() {
     private var lastAppliedLyricsButtonActive: Boolean? = null
     private var playerInstance: ExoPlayer? = null
     private var transportInstance: btm.m.auraplayer.audio.FadingPlayer? = null
+    private var sessionLyricsPlayer: SessionLyricsPlayer? = null
+    private var bluetoothLyrics: BluetoothLyrics? = null
+    private var sessionLyricsJob: kotlinx.coroutines.Job? = null
+    private var sessionLyricsGeneration = 0L
     private var usbAudioSink: btm.m.auraplayer.audio.usb.UsbExclusiveAudioSink? = null
     private var usbReceiver: BroadcastReceiver? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
@@ -329,6 +333,7 @@ class PlaybackService : MediaSessionService() {
                     notifyAuraSingTrack(app, player)
                     scrobbleTracker.onMediaItemTransition(player)
                     profileTracker.onMediaItemTransition(player)
+                    updateSessionLyrics(player)
                 }
                 if (events.containsAny(
                         androidx.media3.common.Player.EVENT_PLAYBACK_STATE_CHANGED,
@@ -395,16 +400,24 @@ class PlaybackService : MediaSessionService() {
                 return super.onCustomCommand(session, controller, customCommand, args)
             }
         }
-        // 系统歌词载荷挂在 MediaSession 的播放器包装上：整份歌词进 extras，
-        // 蓝牙歌词按需改写 title，胶囊由控制器单独发通知。
-        val lyricPayloadPlayer = ColorOsLyricsPlayer(transport)
-        session = MediaSession.Builder(this, lyricPayloadPlayer)
+        // 系统歌词：ColorOS 的 lyricInfo extras 与蓝牙歌词都通过 SessionLyricsPlayer 发布。
+        val sessionPlayer = SessionLyricsPlayer(transport)
+        sessionLyricsPlayer = sessionPlayer
+        session = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(activity)
             .setBitmapLoader(bitmapLoader)
             .setCallback(sessionCallback)
             .setMediaButtonPreferences(buildMediaButtonPreferences(initialLyricsActive))
             .build()
-        app.systemLyricController.attachPayloadPlayer(lyricPayloadPlayer)
+        val lyricsAudioManager = getSystemService(AudioManager::class.java)
+        bluetoothLyrics = lyricsAudioManager?.let {
+            BluetoothLyrics(
+                player, sessionPlayer, it, serviceScope,
+                isEnabled = { playbackPreferences.bluetoothLyricsEnabled },
+                isUsbExclusiveActive = { app.effects.isUsbExclusiveActive },
+            )
+        }
+        updateSessionLyrics(player)
         app.floatingLyricsController.notifyPlaybackChanged()
         app.hyperIslandLyricsController.notifyPlaybackChanged()
         WidgetUpdateCoordinator.requestUpdate(this)
@@ -608,6 +621,35 @@ class PlaybackService : MediaSessionService() {
                 .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
                 .build(),
         )
+    }
+
+    /** Resolves the active song's timed lyrics and publishes them through the platform session. */
+    private fun updateSessionLyrics(player: androidx.media3.common.Player) {
+        val item = player.currentMediaItem
+        val mediaId = item?.mediaId?.takeIf(String::isNotBlank)
+        sessionLyricsJob?.cancel()
+        val generation = ++sessionLyricsGeneration
+        bluetoothLyrics?.setLines(emptyList())
+        sessionLyricsPlayer?.publishColorOsLyrics(mediaId, null)
+        if (item == null || mediaId == null) return
+        val song = mediaItemToSong(item)
+        val app = application as? AuraApplication ?: return
+        sessionLyricsJob = serviceScope.launch {
+            runCatching {
+                app.lyricsRepository.resolveLyrics(song).collect { resolved ->
+                    if (generation != sessionLyricsGeneration) return@collect
+                    val lines = resolved.select(playbackPreferences.translationSource)
+                    sessionLyricsPlayer?.publishColorOsLyrics(mediaId, ColorOsLyrics.payload(song, lines))
+                    bluetoothLyrics?.setLines(resolved.primaryLines)
+                }
+            }.onFailure {
+                if (generation == sessionLyricsGeneration) sessionLyricsPlayer?.publishColorOsLyrics(mediaId, null)
+            }
+        }
+    }
+
+    internal fun refreshBluetoothLyrics() {
+        bluetoothLyrics?.refresh()
     }
 
     private fun mediaItemToSong(item: MediaItem): Song {

@@ -155,6 +155,21 @@ internal fun MusicSearchPage(
                     )
                 }
                 SearchCategoryChips(categories, category, isActive, model::changeSearchCategory)
+                if (cloud && model.cloudEnabled) {
+                    val platforms = listOf("netease", "qq", "bodian")
+                    val labels = listOf(
+                        tr("netease", "网易云音乐"),
+                        tr("qq_music", "QQ音乐"),
+                        tr("bodian_music", "波点音乐"),
+                    )
+                    AuraSegmentedControl(
+                        tabs = labels,
+                        selected = platforms.indexOf(settings.cloudSearchSource).coerceAtLeast(0),
+                        height = 36.dp,
+                    ) { index ->
+                        if (isActive) model.changeSearchSource(platforms[index])
+                    }
+                }
             }
         },
         overlay = {

@@ -16,10 +16,11 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 落雪音源首页。
+ * 私有音源首页。
  *
- * 落雪自定义源只负责解析播放地址，没有推荐流也没有云端歌单，所以这一页按播放器首页的样子做：
- * 搜索入口 + 歌单展示。音源的导入、启停、更换 URL 全部在「设置 → 云端 → 落雪音源」里。
+ * 私有音源只负责解析播放地址，没有推荐流也没有云端歌单，所以这一页按播放器首页的样子做：
+ * 搜索入口 + 歌单展示 + 音源状态。导入、启停、优先级、测速与日志都在
+ * 「设置 → 云端 → 私有音源」的完整管理页里。
  */
 @Composable
 internal fun LxHomePage(
@@ -32,7 +33,6 @@ internal fun LxHomePage(
     val pageMargin = LocalAuraLayout.current.pageMargin
     val revision = model.history.revision
     val playlists = remember(revision) { model.history.playlists() }
-    val sources = model.app.lxSources.all()
 
     LazyColumn(
         pageContentModifier(),
@@ -49,8 +49,11 @@ internal fun LxHomePage(
                 insideMargin = PaddingValues(0.dp),
             ) {
                 ArrowPreference(
-                    title = tr("search_lx", "搜索落雪音源"),
-                    summary = tr("search_lx_summary", "在网易云、QQ 或酷我曲库里搜索，由落雪音源解析播放"),
+                    title = tr("search_audio_song", "搜索音源歌曲"),
+                    summary = tr(
+                        "search_audio_song_summary",
+                        "在统一曲库中搜索，由私有音源解析播放",
+                    ),
                     onClick = onSearch,
                 )
             }
@@ -116,9 +119,11 @@ internal fun LxHomePage(
                 insideMargin = PaddingValues(0.dp),
             ) {
                 ArrowPreference(
-                    title = tr("lx_manage_sources", "音源管理"),
-                    summary = tr("lx_enabled_count", "已启用音源：%d / %d")
-                        .format(sources.count { it.enabled }, sources.size),
+                    title = tr("manage_audio_sources", "管理音源"),
+                    summary = tr(
+                        "manage_audio_sources_summary",
+                        "导入、启停、优先级、测速与脚本运行日志",
+                    ),
                     onClick = onOpenSettings,
                 )
             }

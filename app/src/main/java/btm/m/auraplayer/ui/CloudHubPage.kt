@@ -396,19 +396,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.bodianSection(
             PaddingValues(horizontal = pageMargin),
         )
     }
-    item("bodian_search") {
-        SeamlessCard(
-            Modifier.fillMaxWidth().padding(horizontal = pageMargin),
-            cornerRadius = 26.dp,
-            insideMargin = PaddingValues(0.dp),
-        ) {
-            ArrowPreference(
-                title = tr("search_bodian", "搜索波点音乐"),
-                summary = tr("search_bodian_summary", "只在波点曲库里搜索"),
-                onClick = onSearch,
-            )
-        }
-    }
     if (mine.isNotEmpty()) item("bodian_library_card") {
         CloudLibraryTabsCard(
             loggedIn = true,

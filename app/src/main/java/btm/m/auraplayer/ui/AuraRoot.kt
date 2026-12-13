@@ -806,7 +806,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                             model.onSearchOpened(btm.m.auraplayer.data.PROVIDER_LX)
                                             open(MUSIC_SEARCH_ROUTE)
                                         },
-                                        onOpenSettings = { open("cloud_settings") },
+                                        onOpenSettings = { open("private_sources") },
                                     )
                                     else -> LocalHomePage(
                                         model = model,
