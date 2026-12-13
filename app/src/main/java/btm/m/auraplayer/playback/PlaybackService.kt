@@ -395,12 +395,16 @@ class PlaybackService : MediaSessionService() {
                 return super.onCustomCommand(session, controller, customCommand, args)
             }
         }
-        session = MediaSession.Builder(this, transport)
+        // 系统歌词载荷挂在 MediaSession 的播放器包装上：整份歌词进 extras，
+        // 蓝牙歌词按需改写 title，胶囊由控制器单独发通知。
+        val lyricPayloadPlayer = ColorOsLyricsPlayer(transport)
+        session = MediaSession.Builder(this, lyricPayloadPlayer)
             .setSessionActivity(activity)
             .setBitmapLoader(bitmapLoader)
             .setCallback(sessionCallback)
             .setMediaButtonPreferences(buildMediaButtonPreferences(initialLyricsActive))
             .build()
+        app.systemLyricController.attachPayloadPlayer(lyricPayloadPlayer)
         app.floatingLyricsController.notifyPlaybackChanged()
         app.hyperIslandLyricsController.notifyPlaybackChanged()
         WidgetUpdateCoordinator.requestUpdate(this)
@@ -736,6 +740,11 @@ class PlaybackService : MediaSessionService() {
         } else if (sleepTimer?.start(target) == true) {
             playbackPreferences.sleepDeadline = 0L
         }
+    }
+
+    /** 胶囊文案或合并开关变化时，让系统重新拉取播放通知。 */
+    fun refreshSystemNotification() {
+        runCatching { triggerNotificationUpdate() }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

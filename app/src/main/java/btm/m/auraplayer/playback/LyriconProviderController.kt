@@ -57,6 +57,7 @@ class LyriconProviderController(context: Context) {
     val connection: StateFlow<LyriconProviderConnection> = mutableConnection.asStateFlow()
 
     @Volatile private var enabled = false
+    @Volatile private var alwaysOn = false
     @Volatile private var latestUpdate: PlaybackUpdate? = null
     private var lastSentSongKey: String? = null
     private var lastSentSong: LyriconSong? = null
@@ -81,10 +82,11 @@ class LyriconProviderController(context: Context) {
     }
 
     fun setEnabled(value: Boolean) {
-        if (enabled == value) return
-        enabled = value
+        val target = value || alwaysOn
+        if (enabled == target) return
+        enabled = target
         scope.launch {
-            if (value) {
+            if (target) {
                 mutableConnection.value = LyriconProviderConnection.CONNECTING
                 provider.register()
                 latestUpdate?.let(::publish)
@@ -95,6 +97,15 @@ class LyriconProviderController(context: Context) {
                 mutableConnection.value = LyriconProviderConnection.DISABLED
             }
         }
+    }
+
+    /**
+     * 灵动岛展开态需要一条系统歌词供给，和胶囊开关无关：
+     * 置为 true 后忽略其它模块的关闭请求，始终把当前歌词推给 Lyricon。
+     */
+    fun setAlwaysOn(value: Boolean) {
+        alwaysOn = value
+        if (value) setEnabled(true)
     }
 
     fun retryRegistration() {

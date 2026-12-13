@@ -442,6 +442,10 @@ data class Appearance(
     val neteaseShowCloudUpload: Boolean = false,
     val qqShowVipBadge: Boolean = false,
     val cloudShowVipLevel: Boolean = false,
+    /** 车载蓝牙歌词：把 MediaMetadata.title 换成当前歌词行。 */
+    val bluetoothLyricEnabled: Boolean = false,
+    /** 状态栏歌词胶囊：仅 Android 16+ 生效。 */
+    val statusBarCapsuleEnabled: Boolean = false,
     val localAvatarPath: String = "",
     val localUserName: String = "",
     val localHomeSignature: String = "",
@@ -648,6 +652,8 @@ class AuraSettings(context: Context) {
                 prefs.getBoolean("neteaseShowCloudUpload", false),
             qqShowVipBadge = prefs.getBoolean("qqShowVipBadge", false),
             cloudShowVipLevel = prefs.getBoolean("cloudShowVipLevel", false),
+            bluetoothLyricEnabled = prefs.getBoolean("bluetoothLyricEnabled", false),
+            statusBarCapsuleEnabled = prefs.getBoolean("statusBarCapsuleEnabled", false),
             localAvatarPath = prefs.getString("localAvatarPath", "").orEmpty(),
             localUserName = prefs.getString("localUserName", "").orEmpty(),
             localHomeSignature = prefs.getString("localHomeSignature", "").orEmpty(),
@@ -741,6 +747,8 @@ class AuraSettings(context: Context) {
             .putBoolean("neteaseShowCloudUpload", v.neteaseShowCloudUpload)
             .putBoolean("qqShowVipBadge", v.qqShowVipBadge)
             .putBoolean("cloudShowVipLevel", v.cloudShowVipLevel)
+            .putBoolean("bluetoothLyricEnabled", v.bluetoothLyricEnabled)
+            .putBoolean("statusBarCapsuleEnabled", v.statusBarCapsuleEnabled)
             .putString("localAvatarPath", v.localAvatarPath)
             .putString("localUserName", v.localUserName)
             .putString("localHomeSignature", v.localHomeSignature)

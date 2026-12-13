@@ -1,9 +1,13 @@
 package btm.m.auraplayer.audio
 
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.*
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Intercepts transport commands from UI, notification and headsets through MediaSession.
  * Fade-out completes before pausing; resume starts the ramp only when audio is ready. */
@@ -14,6 +18,51 @@ class FadingPlayer(private val delegate: Player, private val store: EffectsStore
     val isPlayRequested: Boolean get() = requested
     private var userVolume = delegate.volume
     private var fadingOut = false
+
+    /**
+     * 外部歌词（车载蓝牙标题）改写对外元数据的入口。
+     * ForwardingPlayer 没有公开的事件分发能力，所以这里自己记一份监听器，
+     * 由 [notifyMetadataChanged] 统一在主线程序列化地补发 `onMediaMetadataChanged`。
+     */
+    private val metadataListeners = CopyOnWriteArrayList<Player.Listener>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var metadataTransformer: ((MediaMetadata) -> MediaMetadata)? = null
+
+    fun setMetadataTransformer(transformer: ((MediaMetadata) -> MediaMetadata)?) {
+        metadataTransformer = transformer
+        notifyMetadataChanged()
+    }
+
+    override fun getMediaMetadata(): MediaMetadata {
+        val base = super.getMediaMetadata()
+        return metadataTransformer?.invoke(base) ?: base
+    }
+
+    override fun addListener(listener: Player.Listener) {
+        super.addListener(listener)
+        if (!metadataListeners.contains(listener)) metadataListeners.add(listener)
+    }
+
+    override fun removeListener(listener: Player.Listener) {
+        super.removeListener(listener)
+        metadataListeners.remove(listener)
+    }
+
+    /** 元数据变更后调用；内部统一切到主线程派发，避免跨 Looper 直接回调 MediaSession。 */
+    fun notifyMetadataChanged() {
+        if (Looper.myLooper() == Looper.getMainLooper()) dispatchMetadataChanged()
+        else mainHandler.post { dispatchMetadataChanged() }
+    }
+
+    private fun dispatchMetadataChanged() {
+        val metadata = getMediaMetadata()
+        for (listener in metadataListeners.toList()) {
+            runCatching { listener.onMediaMetadataChanged(metadata) }
+        }
+    }
+
     init {
         delegate.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
