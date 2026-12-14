@@ -436,6 +436,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.bodianSection(
             onOpenPlaylist = model::openBodianPlaylist,
             onOpenAlbum = {},
             modifier = Modifier.padding(horizontal = pageMargin),
+            onlyCreated = true,
         )
     }
     // 今日精选：波点的个性化歌单，每张卡片是一组现成歌曲。
@@ -747,12 +748,18 @@ private fun CloudLibraryTabsCard(
     onOpenAlbum: (CatalogAlbum) -> Unit,
     modifier: Modifier = Modifier,
     emptyPlaylistMessage: String = tr("no_cloud_playlists", "暂无歌单"),
+    // 波点没有收藏歌单和收藏专辑的接口，只显示自建歌单一个标签。
+    onlyCreated: Boolean = false,
 ) {
-    val tabs = listOf(
-        tr("created_playlists", "自建歌单"),
-        tr("collected_playlists", "收藏歌单"),
-        tr("saved_albums", "收藏专辑"),
-    )
+    val tabs = if (onlyCreated) {
+        listOf(tr("created_playlists", "自建歌单"))
+    } else {
+        listOf(
+            tr("created_playlists", "自建歌单"),
+            tr("collected_playlists", "收藏歌单"),
+            tr("saved_albums", "收藏专辑"),
+        )
+    }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
     val scope = rememberCoroutineScope()
     val chipRequesters = remember(tabs.size) { List(tabs.size) { BringIntoViewRequester() } }
@@ -765,7 +772,7 @@ private fun CloudLibraryTabsCard(
     SeamlessCard(modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
         Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp)) {
             AuraMochiTheme {
-                MochiChipGroup(modifier = Modifier.fillMaxWidth().selectableGroup()) {
+                if (tabs.size > 1) MochiChipGroup(modifier = Modifier.fillMaxWidth().selectableGroup()) {
                     tabs.forEachIndexed { index, label ->
                         MochiChip(
                             label = label,
@@ -780,7 +787,7 @@ private fun CloudLibraryTabsCard(
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(if (tabs.size > 1) 6.dp else 0.dp))
             HorizontalPager(
                 state = pagerState,
                 verticalAlignment = Alignment.Top,

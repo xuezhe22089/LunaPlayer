@@ -26,6 +26,7 @@ import btm.m.auraplayer.lyrics.LlmTranslationConfig
 import btm.m.auraplayer.lyrics.LlmTranslator
 import btm.m.auraplayer.playback.PlaybackService
 import btm.m.auraplayer.playback.SleepTimerEnd
+import btm.m.auraplayer.playback.StreamQuality
 import btm.m.auraplayer.ui.tr
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -327,6 +328,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var bodianDiscover by mutableStateOf<BodianApi.BodianDiscover?>(null); private set
     var bodianDiscoverLoading by mutableStateOf(false); private set
     var bodianDiscoverFailed by mutableStateOf(false); private set
+    /** 波点各歌单第一页的歌曲 id，用于判断歌曲是否已在歌单中。 */
+    var bodianPlaylistTrackIds by mutableStateOf<Map<Long, Set<Long>>>(emptyMap()); private set
+    private val bodianTrackLoading = mutableSetOf<Long>()
     private val bodianLiking = mutableSetOf<Long>()
     var qqVipInfo by mutableStateOf(CloudVipInfo()); private set
     var savedQqAccounts by mutableStateOf<List<StoredCloudAccount>>(emptyList()); private set
@@ -524,7 +528,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     val firstPage = cloudSection {
                         app.bodian.playlistTracks(fond.id.toString(), BodianApi.SOURCE_FOND, 0)
                     }
-                    bodianLikedIds = firstPage?.first?.mapTo(hashSetOf()) { it.id } ?: emptySet()
+                    bodianLikedIds = firstPage?.songs?.mapTo(hashSetOf()) { it.id } ?: emptySet()
+                    if (fond != null) {
+                        bodianPlaylistTrackIds = bodianPlaylistTrackIds + (fond.id to bodianLikedIds)
+                    }
                 }
             } finally {
                 bodianLoading = false
@@ -533,6 +540,97 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openBodianPlaylist(playlist: CloudPlaylist) = openCloudPlaylist(playlist)
+
+    /** 读取歌单第一页曲目，供“收藏到歌单”面板判断歌曲是否已在歌单中。超过一页的部分判断不到。 */
+    fun loadBodianPlaylistTrackIds(playlist: CloudPlaylist) {
+        if (!app.bodianSession.hasCredentials || playlist.id in bodianPlaylistTrackIds || !bodianTrackLoading.add(playlist.id)) return
+        viewModelScope.launch {
+            try {
+                val page = cloudSection { app.bodian.playlistTracks(playlist.id.toString(), bodianPlaylistSource(playlist), 0) }
+                val ids = page?.songs?.mapTo(hashSetOf()) { it.id } ?: return@launch
+                bodianPlaylistTrackIds = bodianPlaylistTrackIds + (playlist.id to ids)
+            } finally {
+                bodianTrackLoading.remove(playlist.id)
+            }
+        }
+    }
+
+    /** 把波点歌曲加入波点歌单。已在歌单里的歌曲会被跳过，不再重复提交。 */
+    fun addSongsToBodianPlaylist(playlist: CloudPlaylist, tracks: List<Song>, complete: (Boolean) -> Unit = {}) {
+        if (!app.bodianSession.hasCredentials) {
+            error = tr("login_required", "请先登录波点音乐")
+            complete(false)
+            return
+        }
+        val known = bodianPlaylistTrackIds[playlist.id] ?: emptySet()
+        val ids = tracks.filter { it.isBodian && it.id > 0L }.map { it.id }.distinct().filterNot { it in known }
+        if (ids.isEmpty()) {
+            complete(true)
+            return
+        }
+        viewModelScope.launch {
+            try {
+                app.bodian.addTracks(playlist.id, ids)
+                bodianPlaylistTrackIds = bodianPlaylistTrackIds + (playlist.id to (known + ids))
+                if (playlist.specialType == 1) bodianLikedIds = bodianLikedIds + ids
+                cloudContents.remove(contentKey(playlist))
+                bodianPlaylists = bodianPlaylists.map {
+                    if (it.id == playlist.id) it.copy(count = it.count + ids.size) else it
+                }
+                complete(true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: tr("bodian_add_failed", "波点收藏失败")
+                complete(false)
+            }
+        }
+    }
+
+    /** 把波点歌曲从波点歌单移除。只发接口，不做本地猜测。 */
+    fun removeSongsFromBodianPlaylist(playlist: CloudPlaylist, tracks: List<Song>, complete: (Boolean) -> Unit = {}) {
+        if (!app.bodianSession.hasCredentials) {
+            error = tr("login_required", "请先登录波点音乐")
+            complete(false)
+            return
+        }
+        val ids = tracks.filter { it.isBodian && it.id > 0L }.map { it.id }.distinct()
+        if (ids.isEmpty()) {
+            complete(false)
+            return
+        }
+        viewModelScope.launch {
+            try {
+                app.bodian.removeTracks(playlist.id, ids)
+                val idSet = ids.toHashSet()
+                bodianPlaylistTrackIds = bodianPlaylistTrackIds + (playlist.id to ((bodianPlaylistTrackIds[playlist.id] ?: emptySet()) - idSet))
+                if (playlist.specialType == 1) bodianLikedIds = bodianLikedIds - idSet
+                // 已经打开的详情页持有的是这个 content 对象，光清缓存不会刷新界面，必须就地删掉这些歌。
+                collectionDestinations.values.mapNotNull { it.cloud }
+                    .filter { it.playlist.provider == PROVIDER_BODIAN && it.playlist.id == playlist.id }
+                    .distinct()
+                    .forEach { content ->
+                        val before = content.songs.size
+                        content.songs = content.songs.filterNot { it.id in idSet }
+                        val removed = before - content.songs.size
+                        if (removed > 0) {
+                            content.total = (content.total - removed).coerceAtLeast(content.songs.size)
+                            content.offset = (content.offset - removed).coerceAtLeast(content.songs.size)
+                        }
+                    }
+                cloudContents.remove(contentKey(playlist))
+                bodianPlaylists = bodianPlaylists.map {
+                    if (it.id == playlist.id) it.copy(count = (it.count - ids.size).coerceAtLeast(0)) else it
+                }
+                complete(true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: tr("bodian_remove_failed", "波点移除失败")
+                complete(false)
+            }
+        }
+    }
 
     /** 波点首页的推荐内容。不登录也能拿到，登录后按账号个性化。 */
     fun refreshBodianDiscover(force: Boolean = false) {
@@ -1810,6 +1908,31 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         sleepTimerEnd = service.sleepTimerEnd
         sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
     }
+    /** 期望音质优先，拿不到就按档位往下退。波点自己还有一层服务端降级，这里是统一兜底。 */
+    private fun downloadQualityFallback(quality: StreamQuality): List<StreamQuality> = when (quality) {
+        StreamQuality.STANDARD -> listOf(StreamQuality.STANDARD)
+        StreamQuality.HIGHER -> listOf(StreamQuality.HIGHER, StreamQuality.STANDARD)
+        StreamQuality.HIGH -> listOf(StreamQuality.HIGH, StreamQuality.HIGHER, StreamQuality.STANDARD)
+        else -> listOf(quality, StreamQuality.HIGH, StreamQuality.HIGHER, StreamQuality.STANDARD)
+    }
+
+    private suspend fun resolveDownloadSourceWithFallback(
+        song: Song,
+        quality: StreamQuality,
+    ): btm.m.auraplayer.playback.DownloadSource {
+        var lastFailure: Exception? = null
+        for (candidate in downloadQualityFallback(quality)) {
+            try {
+                return withContext(Dispatchers.IO) { app.audioRouter.resolveDownloadSourceBlocking(song, candidate) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastFailure = e
+            }
+        }
+        throw lastFailure ?: IllegalStateException("DOWNLOAD_SOURCE_UNAVAILABLE")
+    }
+
     fun download(song: Song, quality: btm.m.auraplayer.playback.StreamQuality, complete: (Boolean) -> Unit) {
         if (!song.cloud || downloadBusy) {
             complete(false)
@@ -1818,9 +1941,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         downloadBusy = true
         viewModelScope.launch {
             try {
-                val source = withContext(Dispatchers.IO) {
-                    app.audioRouter.resolveDownloadSourceBlocking(song, quality)
-                }
+                val source = resolveDownloadSourceWithFallback(song, quality)
                 withContext(Dispatchers.IO) { btm.m.auraplayer.download.MusicDownloads.enqueue(app, song, source) }
                 complete(true)
             } catch (e: CancellationException) { throw e }
@@ -1847,9 +1968,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 for (song in targets) {
                     try {
-                        val source = withContext(Dispatchers.IO) {
-                            app.audioRouter.resolveDownloadSourceBlocking(song, quality)
-                        }
+                        val source = resolveDownloadSourceWithFallback(song, quality)
                         withContext(Dispatchers.IO) { btm.m.auraplayer.download.MusicDownloads.enqueue(app, song, source) }
                         succeeded++
                     } catch (e: CancellationException) {
@@ -2205,8 +2324,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                         isBodian -> {
                             val source = bodianPlaylistSource(content.playlist)
                             app.bodian.playlistTracks(remoteId, source, content.offset)
-                                .let { (songs, hasMore) ->
-                                    CloudPage(songs, content.offset + songs.size, hasMore, songs.size)
+                                .let { bodianPage ->
+                                    // total 用接口给的真实总数，不能拿本页条数顶替，否则详情页会少显示后面的歌。
+                                    CloudPage(
+                                        bodianPage.songs,
+                                        content.offset + bodianPage.songs.size,
+                                        bodianPage.hasMore,
+                                        bodianPage.total,
+                                    )
                                 }
                         }
                         isQq -> app.qq.playlistSongs(content.playlist.id, content.offset, refresh = refresh)
@@ -2231,6 +2356,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 content.hasMore = page.hasMore
                 page.total?.let { content.total = it }
                 if (page.total == null) content.total = maxOf(content.total, content.songs.size)
+                // 波点歌单数量以接口实时总数为准，回写给外层卡片，避免卡片和详情页对不上。
+                if (isBodian) {
+                    val counted = content.total
+                    if (bodianPlaylists.any { it.id == content.playlist.id && it.count != counted }) {
+                        bodianPlaylists = bodianPlaylists.map {
+                            if (it.id == content.playlist.id) it.copy(count = counted) else it
+                        }
+                    }
+                }
                 knownSongs.putAll(newSongs.associateBy { it.key })
                 if (content.source == "album" && !page.hasMore && content.songs.isNotEmpty()) {
                     albumTracksCache[content.playlist.provider to content.playlist.id] = content.songs
@@ -2816,7 +2950,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 while (pages++ < 50) {
                     val page = when {
                         isBodian -> app.bodian.playlistTracks(remoteId, bodianSource, offset)
-                            .let { (songs, hasMore) -> CloudPage(songs, offset + songs.size, hasMore, songs.size) }
+                            .let { bodianPage ->
+                                CloudPage(
+                                    bodianPage.songs,
+                                    offset + bodianPage.songs.size,
+                                    bodianPage.hasMore,
+                                    bodianPage.total,
+                                )
+                            }
                         isQq -> app.qq.playlistSongs(content.playlist.id, offset)
                         else -> app.api.playlistSongs(content.playlist.id, offset)
                     }
@@ -2998,7 +3139,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val page = when {
                     isBodian -> app.bodian.playlistTracks(playlist.id.toString(), bodianSource, 0)
-                        .let { (songs, hasMore) -> CloudPage(songs, songs.size, hasMore, songs.size) }
+                        .let { bodianPage ->
+                            CloudPage(
+                                bodianPage.songs,
+                                bodianPage.songs.size,
+                                bodianPage.hasMore,
+                                bodianPage.total,
+                            )
+                        }
                     isQq -> app.qq.playlistSongs(playlist.id)
                     else -> app.api.playlistSongs(playlist.id)
                 }

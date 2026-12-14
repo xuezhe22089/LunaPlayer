@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
@@ -209,6 +210,7 @@ internal fun SongPlaylistPicker(
     ) {
         val secondary = MiuixTheme.colorScheme.onSurfaceVariantSummary
         val rowMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+        val context = androidx.compose.ui.platform.LocalContext.current
         if (!localOnly && song.cloud && song.netease) {
             if (model.account == null) Text(tr("login_required", "请先登录网易云音乐"), Modifier.padding(rowMargin), color = secondary)
             if (cloud.isNotEmpty()) SheetActionCard() {
@@ -238,6 +240,71 @@ internal fun SongPlaylistPicker(
             if (model.account != null && cloud.isEmpty() && !model.cloudPlaylistsLoading) {
                 Text(tr("no_playlists", "暂无可用歌单"), Modifier.padding(rowMargin), color = secondary)
             }
+        } else if (!localOnly && song.isBodian) {
+            // 波点歌曲可以加入账号的红心歌单和自建歌单。其他平台的歌没有波点 id，加不进去。
+            if (model.bodianAccount == null) {
+                Text(tr("bodian_login_required", "请先登录波点音乐"), Modifier.padding(rowMargin), color = secondary)
+            } else {
+                LaunchedEffect(Unit) {
+                    if (model.bodianPlaylists.isEmpty() && !model.bodianLoading) model.refreshBodian()
+                }
+                LaunchedEffect(model.bodianPlaylists) {
+                    model.bodianPlaylists.forEach { model.loadBodianPlaylistTrackIds(it) }
+                }
+                Text(
+                    tr("bodian_playlists", "波点歌单"),
+                    Modifier.padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+                    color = secondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (model.bodianPlaylists.isNotEmpty()) SheetActionCard() {
+                    for (playlist in model.bodianPlaylists) {
+                        val alreadyIn = song.id in (model.bodianPlaylistTrackIds[playlist.id] ?: emptySet())
+                        MochiSheetListRow(
+                            title = playlist.name,
+                            subtitle = if (alreadyIn) tr("already_in_playlist_tap_remove", "已在歌单中 · 点击移除")
+                            else "${tr("bodian_music", "波点音乐")} · ${playlist.count} ${tr("song_count", "首歌曲")}",
+                            enabled = !busy,
+                            leading = { Artwork(playlist.artwork, Modifier.size(36.dp), cornerRadius = ListArtworkCornerRadius) },
+                            leadingSize = 36.dp,
+                            chevron = true,
+                            onClick = {
+                                busy = true
+                                failed = false
+                                if (alreadyIn) {
+                                    model.removeSongsFromBodianPlaylist(playlist, listOf(song)) { success ->
+                                        busy = false
+                                        failed = !success
+                                        if (success) {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                tr("removed_from_named_playlist", "已从「%s」移除").format(playlist.name),
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                } else {
+                                    model.addSongsToBodianPlaylist(playlist, listOf(song)) { success ->
+                                        busy = false
+                                        failed = !success
+                                        if (success) {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                tr("added_to_named_playlist", "已收藏到「%s」").format(playlist.name),
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                            dismiss()
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                } else if (!model.bodianLoading) {
+                    Text(tr("no_playlists", "暂无可用歌单"), Modifier.padding(rowMargin), color = secondary)
+                }
+            }
         } else if (!localOnly && song.cloud) {
             Text(
                 tr("cloud_playlist_unsupported", "当前平台的歌曲暂不支持收藏到云端歌单，可以收藏到下方的本地歌单"),
@@ -245,8 +312,15 @@ internal fun SongPlaylistPicker(
                 color = secondary,
             )
         }
-        // 本地歌单对所有歌曲开放：波点、落雪的云端歌单接不了，这里是兜底，不需要先下载到本地。
+        // 本地歌单对所有歌曲开放：网易云、波点的云端歌单接不了，这里是兜底，不需要先下载到本地。
         val playlistRows = model.localPlaylistRows()
+        Text(
+            tr("local_playlists", "本地歌单"),
+            Modifier.padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+            color = secondary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
         SheetActionCard() {
             for ((playlist, tracks) in playlistRows) {
                 MochiSheetListRow(

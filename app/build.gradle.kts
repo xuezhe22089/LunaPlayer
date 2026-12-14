@@ -47,7 +47,7 @@ android {
         applicationId = "btm.m.auraplayer.luna"
         minSdk = 33
         targetSdk = 37
-        versionCode = if (noBuiltinSource) 26121504 else 26121503
+        versionCode = if (noBuiltinSource) 26121512 else 26121511
         versionName = if (noBuiltinSource) "1.0.2-luna-nosrc" else "1.0.2-luna-selfuse"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         buildConfigField("boolean", "BUILTIN_LX_SOURCE", if (noBuiltinSource) "false" else "true")

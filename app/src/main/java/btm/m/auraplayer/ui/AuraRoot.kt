@@ -54,6 +54,7 @@ import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.data.BottomNavigationTab
 import btm.m.auraplayer.data.NETEASE_CLOUD_DRIVE_SOURCE
+import btm.m.auraplayer.data.PROVIDER_BODIAN
 import btm.m.auraplayer.data.PROVIDER_QQ
 import btm.m.auraplayer.data.SongSort
 import btm.m.auraplayer.data.netease
@@ -736,17 +737,6 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                         },
                                         onDownload = {},
                                         onDelete = { localConfirmDelete = true },
-                                        onAddToQueue = {
-                                            if (model.enqueueAll(selectedLocalSongs)) {
-                                                Toast.makeText(
-                                                    context,
-                                                    tr("added_to_queue_count", "已添加 %d 首歌曲到播放队列").format(selectedLocalSongs.size),
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                                localSelectionMode = false
-                                                localSelectedKeys = emptySet()
-                                            }
-                                        },
                                         onAddToPlaylist = {
                                             localPlaylistSheetMounted = true
                                             localPlaylistSheetOpen = true
@@ -1319,6 +1309,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     } else null
     val isLocalUserPlaylist = localPlaylist != null
     val isOwnedCloudPlaylist = playlistPage && model.isOwnedNeteasePlaylist(playlistCloud)
+    val isBodianPlaylistPage = playlistPage && playlistCloud?.playlist?.provider == PROVIDER_BODIAN
     val isDailyCollection = effectiveCollection?.key == "cloud:daily"
     val playlistVisibleByKey = remember(model.songs) { model.songs.associateBy { it.key } }
     val playlistRawTracks = remember(
@@ -1442,10 +1433,12 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         floatingToolbarPosition = ToolbarPosition.BottomCenter,
         floatingToolbar = {
             if (playlistPage && effectiveCollection != null) {
+                // 下载能力按“这首歌能不能拿到音频”判定，不按歌单来源判定。
+                // 波点歌走 AudioSourceRouter 的 PROVIDER_BODIAN，本来就能解析出地址，之前只是被 netease 条件挡掉了。
                 val showDownload = playlistCloud?.playlist?.provider != PROVIDER_QQ &&
-                    (playlistCloud != null || playlistDisplayedTracks.any { it.netease })
-                val downloadEnabled = selectedPlaylistSongs.any { it.netease }
-                val showDelete = isLocalUserPlaylist || isOwnedCloudPlaylist
+                    (playlistCloud != null || playlistDisplayedTracks.any { it.cloud })
+                val downloadEnabled = selectedPlaylistSongs.any { it.cloud }
+                val showDelete = isLocalUserPlaylist || isOwnedCloudPlaylist || isBodianPlaylistPage
                 SongMultiSelectFloatingToolbar(
                     visible = playlistSelectionMode,
                     hasTracks = playlistDisplayedTracks.isNotEmpty(),
@@ -1465,16 +1458,6 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                         playlistDownloadSheetOpen = true
                     },
                     onDelete = { playlistConfirmDelete = true },
-                    onAddToQueue = {
-                        if (model.enqueueAll(selectedPlaylistSongs)) {
-                            Toast.makeText(
-                                detailContext,
-                                tr("added_to_queue_count", "已添加 %d 首歌曲到播放队列").format(selectedPlaylistSongs.size),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                            closePlaylistSelection()
-                        }
-                    },
                     onAddToPlaylist = {
                         playlistAddSheetMounted = true
                         playlistAddSheetOpen = true
@@ -1597,6 +1580,21 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                             model.removeSongsFromLocalPlaylist(localPlaylist.id, selectedPlaylistSongs.mapTo(hashSetOf()) { it.key })
                             playlistConfirmDelete = false
                             closePlaylistSelection()
+                        } else if (playlistCloud != null && isBodianPlaylistPage) {
+                            playlistDeleting = true
+                            model.removeSongsFromBodianPlaylist(playlistCloud.playlist, selectedPlaylistSongs) { success ->
+                                playlistDeleting = false
+                                if (success) {
+                                    playlistConfirmDelete = false
+                                    closePlaylistSelection()
+                                } else {
+                                    Toast.makeText(
+                                        detailContext,
+                                        tr("playlist_remove_failed", "移除失败，请重试"),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
                         } else if (playlistCloud != null && isOwnedCloudPlaylist) {
                             playlistDeleting = true
                             model.removeSongsFromCloudPlaylist(playlistCloud.playlist, selectedPlaylistSongs) { success ->

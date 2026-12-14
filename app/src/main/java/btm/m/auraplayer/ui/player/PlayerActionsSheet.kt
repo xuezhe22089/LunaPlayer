@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.*
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.data.creditedArtists
+import btm.m.auraplayer.data.isBodian
 import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.netease
 import btm.m.auraplayer.lyrics.LyricSize
@@ -245,7 +246,8 @@ internal fun PlayerActionsSheet(
             show = playlistOpen,
             dismiss = { playlistOpen = false },
             onDismissFinished = { playlistMounted = false },
-            localOnly = true,
+            // 播放器面板里的歌大多是本地或已下载的，只给本地歌单；波点歌例外，它有自己的云端歌单。
+            localOnly = !song.isBodian,
         )
     }
     if (!song.cloud) {

@@ -265,8 +265,10 @@ class BodianApi(
         return (0 until array.length()).mapNotNull { parsePlaylist(array.optJSONObject(it)) }
     }
 
-    /** 歌单曲目。框架传累计偏移量，波点页号从 1 开始，这里换算。返回 (曲目, 是否还有下页)。 */
-    suspend fun playlistTracks(listId: String, source: String, offset: Int): Pair<List<Song>, Boolean> {
+    class BodianPlaylistPage(val songs: List<Song>, val hasMore: Boolean, val total: Int)
+
+    /** 歌单曲目。框架传累计偏移量，波点页号从 1 开始，这里换算。返回曲目、是否还有下页、以及歌单真实总数。 */
+    suspend fun playlistTracks(listId: String, source: String, offset: Int): BodianPlaylistPage {
         val data = execute(
             "/api/service/playlist/$listId/musicList",
             mapOf("source" to source, "pn" to (offset / PAGE_SIZE + 1).toString(), "rn" to PAGE_SIZE.toString()),
@@ -288,7 +290,9 @@ class BodianApi(
             "AuraBodian",
             "musicList id=$listId offset=$offset size=${songs.size} total=${total ?: -1} declared=$declared hasMore=$hasMore",
         )
-        return songs to hasMore
+        // 拿不到总数时按本页位置估一个下界，避免详情页把「本页条数」当成歌单总数。
+        val realTotal = total ?: (offset + songs.size + if (hasMore) 1 else 0)
+        return BodianPlaylistPage(songs, hasMore, realTotal)
     }
 
     /** 搜索。框架传累计偏移量，波点页号从 0 开始，这里换算。 */
@@ -307,13 +311,24 @@ class BodianApi(
      * [fondListId] 为红心歌单 id，调用方通常已从 [fondPlaylist] 拿到。
      */
     suspend fun setLiked(musicId: String, liked: Boolean, fondListId: String) {
-        val path = if (liked) "/api/service/playlist/music" else "/api/service/playlist/music/delete"
+        val musicId = musicId.toLongOrNull() ?: 0L
+        val listId = fondListId.toLongOrNull() ?: 0L
+        if (liked) addTracks(listId, listOf(musicId)) else removeTracks(listId, listOf(musicId))
+    }
+
+    /** 把歌曲加入指定歌单。歌单必须是当前账号的红心歌单或自建歌单。 */
+    suspend fun addTracks(listId: Long, musicIds: List<Long>) = mutateTracks("/api/service/playlist/music", listId, musicIds)
+
+    /** 把歌曲从指定歌单移除。 */
+    suspend fun removeTracks(listId: Long, musicIds: List<Long>) = mutateTracks("/api/service/playlist/music/delete", listId, musicIds)
+
+    private suspend fun mutateTracks(path: String, listId: Long, musicIds: List<Long>) {
+        val ids = JSONArray()
+        musicIds.forEach { ids.put(it) }
         execute(
             path,
             emptyMap(),
-            JSONObject()
-                .put("playListId", fondListId.toLongOrNull() ?: 0L)
-                .put("musicIdList", JSONArray().put(musicId.toLongOrNull() ?: 0L)),
+            JSONObject().put("playListId", listId).put("musicIdList", ids),
             "POST",
         )
     }
@@ -388,37 +403,52 @@ class BodianApi(
         synchronized(audioCache) {
             audioCache[cacheKey]?.takeIf { it.second > now }?.let { return it.first }
         }
-        val (format, br) = when (level) {
-            "lossless" -> "flac" to "2000kflac"
-            "standard" -> "mp3" to "128kmp3"
-            else -> "mp3" to "320kmp3"
+        // 期望档位优先，拿不到就逐级退档。服务端对无权限的单曲可能直接报错，也可能静默降档，
+        // 两种情况都在这里兜住，保证播放和下载始终拿得到一个能用的地址。
+        val candidates = when (level) {
+            "lossless" -> listOf("flac" to "2000kflac", "mp3" to "320kmp3", "mp3" to "128kmp3")
+            "standard" -> listOf("mp3" to "128kmp3")
+            else -> listOf("mp3" to "320kmp3", "mp3" to "128kmp3")
         }
-        val dev = deviceId()
-        val data = executeSync(
-            "/api/play/music/v2/audioUrl",
-            mapOf("devId" to dev, "musicId" to musicId, "format" to format, "br" to br, "freeSign" to ""),
-            JSONObject()
-                .put("devId", dev)
-                .put("musicId", musicId.toLongOrNull() ?: 0L)
-                .put("format", format)
-                .put("br", br)
-                .put("freeSign", ""),
-            "GET",
-        )
-        val url = data.optString("audioHttpsUrl").ifBlank { data.optString("audioUrl") }
-        if (url.isBlank()) throw BodianException(-1, "波点未返回音频地址")
-        PlaybackStreams.bodianRecords[musicId] = StreamInfo(
-            level = level,
-            codec = data.optString("format").uppercase().ifBlank { "MP3" },
-            bitrate = data.optInt("bitrate", 0) * 1000,
-            sampleRate = 44100,
-        )
-        synchronized(audioCache) {
-            // 直链有 3 分钟时效，超过 32 条时顺手清掉过期的，避免长会话里无限增长。
-            if (audioCache.size > 32) audioCache.entries.removeAll { it.value.second <= now }
-            audioCache[cacheKey] = url to (now + AUDIO_TTL_MS)
+        var lastFailure: Exception? = null
+        for ((format, br) in candidates) {
+            try {
+                val dev = deviceId()
+                val data = executeSync(
+                    "/api/play/music/v2/audioUrl",
+                    mapOf("devId" to dev, "musicId" to musicId, "format" to format, "br" to br, "freeSign" to ""),
+                    JSONObject()
+                        .put("devId", dev)
+                        .put("musicId", musicId.toLongOrNull() ?: 0L)
+                        .put("format", format)
+                        .put("br", br)
+                        .put("freeSign", ""),
+                    "GET",
+                )
+                val url = data.optString("audioHttpsUrl").ifBlank { data.optString("audioUrl") }
+                if (url.isBlank()) throw BodianException(-1, "波点未返回音频地址")
+                PlaybackStreams.bodianRecords[musicId] = StreamInfo(
+                    // 记录实际拿到的档位，不照抄请求档位，避免界面虚标无损。
+                    level = when {
+                        format == "flac" -> "lossless"
+                        br.startsWith("128") -> "standard"
+                        else -> "high"
+                    },
+                    codec = data.optString("format").uppercase().ifBlank { "MP3" },
+                    bitrate = data.optInt("bitrate", 0) * 1000,
+                    sampleRate = 44100,
+                )
+                synchronized(audioCache) {
+                    // 直链有 3 分钟时效，超过 32 条时顺手清掉过期的，避免长会话里无限增长。
+                    if (audioCache.size > 32) audioCache.entries.removeAll { it.value.second <= now }
+                    audioCache[cacheKey] = url to (now + AUDIO_TTL_MS)
+                }
+                return url
+            } catch (e: Exception) {
+                lastFailure = e
+            }
         }
-        return url
+        throw lastFailure ?: BodianException(-1, "波点未返回音频地址")
     }
 
     // ---------- 推荐 ----------

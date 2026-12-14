@@ -47,6 +47,7 @@ import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.data.CloudPlaylistContent
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.data.SongSort
+import btm.m.auraplayer.data.isBodian
 import btm.m.auraplayer.data.netease
 import btm.m.auraplayer.download.MusicDownloads
 import btm.m.auraplayer.playback.CloudQuality
@@ -94,7 +95,6 @@ internal fun SongMultiSelectFloatingToolbar(
     onSelectAll: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
-    onAddToQueue: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onClose: () -> Unit,
     onUpload: (() -> Unit)? = null,
@@ -153,17 +153,6 @@ internal fun SongMultiSelectFloatingToolbar(
                                 },
                             )
                         }
-                    }
-                    IconButton(
-                        enabled = selectedCount > 0 && !busy,
-                        onClick = onAddToQueue,
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Icon(
-                            MiuixIcons.Symbol.AddCircle.toImageVector(),
-                            tr("add_to_queue", "添加到播放队列"),
-                            Modifier.size(24.dp),
-                        )
                     }
                     IconButton(
                         enabled = selectedCount > 0 && !busy,
@@ -259,8 +248,10 @@ internal fun BatchDownloadQualitySheet(
     val expressive = if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
         LocalAuraExpressiveScheme.current?.toPlayerExpressiveColors()
     } else null
-    val neteaseSongs = remember(songs) { songs.filter { it.netease } }
-    val singleSong = neteaseSongs.singleOrNull()
+    // 只要走云端音源就能下载，网易云和波点都算。音质列表只有网易云提供，其余音源用通用档位。
+    val downloadableSongs = remember(songs) { songs.filter { it.cloud } }
+    val bodianOnly = downloadableSongs.isNotEmpty() && downloadableSongs.all { it.isBodian }
+    val singleSong = downloadableSongs.singleOrNull()?.takeIf { it.netease }
     var singleLevels by remember(singleSong?.key) { mutableStateOf<List<CloudQuality>>(emptyList()) }
     var loading by remember(singleSong?.key) { mutableStateOf(singleSong != null) }
     var failed by remember(singleSong?.key) { mutableStateOf(false) }
@@ -302,10 +293,10 @@ internal fun BatchDownloadQualitySheet(
                 .fillMaxWidth()
                 .padding(bottom = 12.dp),
         ) {
-            val subtitle = if (neteaseSongs.size <= 1 && singleSong != null) {
+            val subtitle = if (downloadableSongs.size <= 1 && singleSong != null) {
                 singleSong.title
             } else {
-                tr("batch_download_count", "已选择 %d 首可下载歌曲").format(neteaseSongs.size)
+                tr("batch_download_count", "已选择 %d 首可下载歌曲").format(downloadableSongs.size)
             }
             Text(
                 text = subtitle,
@@ -316,12 +307,33 @@ internal fun BatchDownloadQualitySheet(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
             Spacer(Modifier.height(6.dp))
-            if (neteaseSongs.isEmpty()) {
+            if (downloadableSongs.isEmpty()) {
                 Text(
                     text = tr("batch_download_unavailable", "所选歌曲暂无支持下载的云端音源"),
                     color = foreground.copy(alpha = .68f),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 )
+            } else if (bodianOnly) {
+                // 波点音频接口本身支持三档，直接按它自己的档位给选项，不借用网易云的音质查询。
+                SheetActionCard(expressive) {
+                    listOf(
+                        StreamQuality.STANDARD to tr("bodian_quality_standard", "标准 · 128k mp3"),
+                        StreamQuality.HIGH to tr("bodian_quality_high", "高品质 · 320k mp3"),
+                        StreamQuality.LOSSLESS to tr("bodian_quality_lossless", "无损 · FLAC（不可用时自动降级）"),
+                    ).forEach { (quality, label) ->
+                        BatchQualityOptionRow(
+                            title = label,
+                            selected = quality == model.neteaseQuality,
+                            enabled = !model.downloadBusy,
+                            expressive = expressive,
+                        ) {
+                            model.downloadSongs(downloadableSongs, quality) { ok, fail ->
+                                onComplete(ok, fail)
+                                dismiss()
+                            }
+                        }
+                    }
+                }
             } else if (singleSong != null) {
                 when {
                     loading && singleLevels.isEmpty() -> {
@@ -356,7 +368,7 @@ internal fun BatchDownloadQualitySheet(
                                     enabled = !model.downloadBusy,
                                     expressive = expressive,
                                 ) {
-                                    model.downloadSongs(neteaseSongs, option.quality) { ok, fail ->
+                                    model.downloadSongs(downloadableSongs, option.quality) { ok, fail ->
                                         onComplete(ok, fail)
                                         dismiss()
                                     }
@@ -375,7 +387,7 @@ internal fun BatchDownloadQualitySheet(
                             enabled = !model.downloadBusy,
                             expressive = expressive,
                         ) {
-                            model.downloadSongs(neteaseSongs, quality) { ok, fail ->
+                            model.downloadSongs(downloadableSongs, quality) { ok, fail ->
                                 onComplete(ok, fail)
                                 dismiss()
                             }
@@ -433,8 +445,15 @@ internal fun BatchPlaylistPickerSheet(
     val localSongs = remember(songs) { songs.filter { !it.cloud } }
     val cloudSongs = remember(songs) { songs.filter { it.cloud } }
     val neteaseCloudSongs = remember(cloudSongs) { cloudSongs.filter { it.netease && it.id > 0L } }
+    val bodianCloudSongs = remember(cloudSongs) { cloudSongs.filter { it.isBodian && it.id > 0L }.distinctBy { it.id } }
     val isCloudMode = cloudSongs.isNotEmpty() && localSongs.isEmpty()
     val ownedCloudPlaylists = model.cloudPlaylists.filter { it.creatorId == model.account?.userId && it.specialType != 5 }
+    LaunchedEffect(bodianCloudSongs, model.bodianAccount) {
+        if (bodianCloudSongs.isNotEmpty() && model.bodianAccount != null) {
+            if (model.bodianPlaylists.isEmpty() && !model.bodianLoading) model.refreshBodian()
+            model.bodianPlaylists.forEach { model.loadBodianPlaylistTrackIds(it) }
+        }
+    }
 
     val expressive = if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
         LocalAuraExpressiveScheme.current?.toPlayerExpressiveColors()
@@ -444,7 +463,7 @@ internal fun BatchPlaylistPickerSheet(
         initiallyExpanded = true,
         contentPadding = PaddingValues(top = 20.dp, bottom = 12.dp),
         spaceShortContent = true,
-        title = if (neteaseCloudSongs.isNotEmpty()) tr("add_to_playlist", "收藏到歌单") else tr("add_to_local_playlist", "添加到本地歌单"),
+        title = if (neteaseCloudSongs.isNotEmpty() || bodianCloudSongs.isNotEmpty()) tr("add_to_playlist", "收藏到歌单") else tr("add_to_local_playlist", "添加到本地歌单"),
         onDismissRequest = { if (!busy) dismiss() },
         onDismissFinished = onDismissFinished,
         dismissEnabled = !busy && !createOpen,
@@ -544,8 +563,92 @@ internal fun BatchPlaylistPickerSheet(
                     }
                 }
             }
-            // 本地歌单对所有选中歌曲开放，波点和落雪的云端歌单接不了，这里是兜底。
+            // 波点歌曲可以加入账号的红心歌单和自建歌单。已在歌单里的歌曲会被跳过。
+            if (bodianCloudSongs.isNotEmpty()) {
+                if (model.bodianAccount == null) {
+                    Text(
+                        tr("bodian_login_required", "请先登录波点音乐"),
+                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        color = foreground,
+                    )
+                } else if (model.bodianPlaylists.isNotEmpty()) {
+                    Text(
+                        tr("bodian_playlists", "波点歌单"),
+                        Modifier.padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+                        color = foreground.copy(alpha = .6f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    SheetActionCard(expressive) {
+                        model.bodianPlaylists.forEach { playlist ->
+                            val known = model.bodianPlaylistTrackIds[playlist.id] ?: emptySet()
+                            val freshCount = bodianCloudSongs.count { it.id !in known }
+                            val allIn = freshCount == 0
+                            MochiSheetListRow(
+                                title = playlist.name,
+                                subtitle = if (allIn) tr("already_in_playlist_tap_remove", "已在歌单中 · 点击移除")
+                                else "${tr("bodian_music", "波点音乐")} · ${playlist.count} ${tr("song_count", "首歌曲")}",
+                                enabled = !busy,
+                                leading = {
+                                    Artwork(
+                                        playlist.artwork,
+                                        Modifier.size(36.dp),
+                                        cornerRadius = ListArtworkCornerRadius,
+                                    )
+                                },
+                                leadingSize = 36.dp,
+                                chevron = true,
+                                onClick = {
+                                    busy = true
+                                    failed = false
+                                    if (allIn) {
+                                        model.removeSongsFromBodianPlaylist(playlist, bodianCloudSongs) { success ->
+                                            busy = false
+                                            failed = !success
+                                            if (success) {
+                                                Toast.makeText(
+                                                    context,
+                                                    tr("removed_from_named_playlist", "已从「%s」移除").format(playlist.name),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        }
+                                    } else {
+                                        model.addSongsToBodianPlaylist(playlist, bodianCloudSongs) { success ->
+                                            busy = false
+                                            failed = !success
+                                            if (success) {
+                                                Toast.makeText(
+                                                    context,
+                                                    tr("added_to_named_playlist", "已收藏到「%s」").format(playlist.name),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                                onCompleted()
+                                                dismiss()
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                } else if (!model.bodianLoading) {
+                    Text(
+                        tr("no_playlists", "暂无可用歌单"),
+                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        color = foreground.copy(alpha = .68f),
+                    )
+                }
+            }
+            // 本地歌单对所有选中歌曲开放，网易云、波点的云端歌单接不了，这里是兜底。
             val localPlaylists = remember(revision) { model.history.playlists() }
+            Text(
+                tr("local_playlists", "本地歌单"),
+                Modifier.padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+                color = foreground.copy(alpha = .6f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
             SheetActionCard(expressive) {
                 localPlaylists.forEach { playlist ->
                     val tracks = model.localPlaylistTracks(playlist.songKeys)
