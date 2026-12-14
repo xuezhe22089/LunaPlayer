@@ -2682,8 +2682,12 @@ internal fun PlayerProgressSection(
                 style = timeStyle,
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
-            // 角标以实际播放档位为准：解码器读到的编码和码率优先，其次解析结果，都没有时显示加载中。
-            val actualQuality = model.actualStreamQuality()
+            // 角标以实际播放档位为准：解码器读到的编码和码率优先，其次解析结果，都没有时显示等待解析。
+            // 私有音源的档位名（128k、320k、flac 等）通过 LX 档位表换算成显示文字，表里没有的原样显示。
+            val (actualQuality, rawActualLevel) = model.actualStreamQuality()
+            val qualityBadge = actualQuality?.let { qualityName(it, song.isQq) }
+                ?: rawActualLevel?.let { btm.m.auraplayer.data.LxQualities.of(it).label }
+                ?: tr("quality_waiting", "等待解析")
             val usbStatus by model.app.effects.usbStatus.collectAsState()
             val usbExclusivePrefix = if (usbStatus is UsbExclusiveStatus.Active) "${tr("player_usb_exclusive_badge", "USB 独占")} · " else ""
             if (appearance.showAudioInfo && song.cloud) {
@@ -2738,8 +2742,7 @@ internal fun PlayerProgressSection(
                                 .padding(horizontal = if (badgeBg != null) 11.dp else 7.dp, vertical = 2.dp),
                         ) {
                             Text(
-                                usbExclusivePrefix + (actualQuality?.let { qualityName(it, song.isQq) }
-                                    ?: tr("quality_loading_short", "音质…")),
+                                usbExclusivePrefix + qualityBadge,
                                 color = badgeFg,
                                 fontSize = 11.sp,
                                 lineHeight = 13.sp,

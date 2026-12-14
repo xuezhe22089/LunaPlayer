@@ -99,11 +99,12 @@ internal fun PlayerActionsSheet(
                     if (song.netease) {
                         SongDownloadPreference(model, song, show, expressive = effectiveExpressive)
                     }
-                    // 摘要以实际播放档位为准，解析完成前显示加载中，不显示默认档位。
-                    val actualQuality = model.actualStreamQuality()
+                    // 摘要以实际播放档位为准；私有音源档位名通过 LX 档位表换算，解析完成前显示加载中。
+                    val (actualQuality, rawActualLevel) = model.actualStreamQuality()
                     val current = actualQuality?.let { quality -> levels.firstOrNull { it.quality == quality } }
                     val summary = current?.let { cloudQualityText(it, model.streamInfo?.takeIf { s -> s.level == it.quality.level }, model.audioFormat, song.isQq) }
                         ?: actualQuality?.let { quality -> cloudQualityText(CloudQuality(quality, AudioDetails()), model.streamInfo, model.audioFormat, song.isQq) }
+                        ?: rawActualLevel?.let { btm.m.auraplayer.data.LxQualities.of(it).detail }
                         ?: tr("loading", "加载中…")
                     MochiSheetPageLink(
                         title = tr("quality_management", "音质管理"),

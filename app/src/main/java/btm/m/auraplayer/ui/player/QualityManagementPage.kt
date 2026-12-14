@@ -41,7 +41,8 @@ internal fun QualityManagementPage(
     val privateQualities = model.currentLxQualityOptions()
     val requestedLevel = model.streamInfo?.level
     // 选中标记按实际播放档位判断；解码器尚未出声时退回解析结果。
-    val playingLevel = model.actualStreamQuality() ?: requestedLevel
+    val (playingQuality, rawPlayingLevel) = model.actualStreamQuality()
+    val playingLevel = playingQuality?.level ?: rawPlayingLevel ?: requestedLevel
     val currentChannel = model.currentResolvedChannel()
     var sourceModeExpanded by remember { mutableStateOf(false) }
     var wifiExpanded by remember { mutableStateOf(false) }
@@ -74,9 +75,9 @@ internal fun QualityManagementPage(
                         mode == AudioSourceRoutingMode.PRIVATE_ONLY -> tr("private_source_resolving", "私有音源 · 解析中")
                     else -> tr("official_source_resolving", "官方音源 · 解析中")
                 }
-                val actualQuality = model.actualStreamQuality()
+                val (actualQuality, rawActualLevel) = model.actualStreamQuality()
                 val qualityLabel = actualQuality?.let(::quickOrFullLabel)
-                    ?: model.streamInfo?.level?.takeIf { it.isNotBlank() }
+                    ?: rawActualLevel?.let { level -> btm.m.auraplayer.data.LxQualities.of(level).label }
                     ?: tr("quality_waiting", "等待解析")
                 val bitrate = model.audioFormat?.averageBitrate?.takeIf { it > 0 }
                     ?: model.streamInfo?.bitrate?.takeIf { it > 0 }
@@ -86,11 +87,12 @@ internal fun QualityManagementPage(
                     ?.takeIf { it.isNotBlank() }
                     ?: model.streamInfo?.codec?.takeIf { it.isNotBlank() }?.uppercase()
                 // 请求档位高于实际播放档位时提示降级，请求档位来自播放地址里的 quality 参数。
-                val requestedLevel = model.requestedStreamQualityLevel()
+                val requestedLevel = model.requestedStreamQualityLevel()?.let { level ->
+                    StreamQuality.entries.firstOrNull { it.level == level }
+                }
                 val actualLevel = actualQuality
                 val downgraded = requestedLevel != null && actualLevel != null &&
-                    StreamQuality.entries.indexOfFirst { it.level == requestedLevel } >
-                    StreamQuality.entries.indexOf(actualLevel)
+                    StreamQuality.entries.indexOf(requestedLevel) > StreamQuality.entries.indexOf(actualLevel)
                 Text(
                     buildString {
                         append(sourceLabel).append(" · ").append(qualityLabel)

@@ -1533,15 +1533,26 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         controller?.currentMediaItem?.localConfiguration?.uri?.getQueryParameter("quality")
 
     /**
+     * 把档位名转成显示用的枚举。官方档位名直接匹配；私有音源档位名（128k、320k、flac 等）走 LX 档位表换算。
+     * 两边都不认识时返回 null，由调用方直接显示原始档位名。
+     */
+    private fun streamQualityOf(level: String): btm.m.auraplayer.playback.StreamQuality? =
+        btm.m.auraplayer.playback.StreamQuality.entries.firstOrNull { it.level == level }
+            // 私有音源档位名（128k、320k、flac 等）走 LX 档位表换算；表里也没有的名字由 of() 兜底，此处只认已知档位。
+            ?: btm.m.auraplayer.data.LxQualities.knownLevels[level]?.stream
+
+    /**
      * 实际播放的档位。解码器出声后以它读到的编码和码率为准，否则退回解析结果。
      * 平台可能静默降级（请求无损实际给 320k），解析结果不一定是真实档位。
+     * 返回值 first 为枚举，second 为无法映射到枚举时的原始档位名。
      */
-    fun actualStreamQuality(): btm.m.auraplayer.playback.StreamQuality? {
-        val resolved = streamInfo?.level?.let { level -> btm.m.auraplayer.playback.StreamQuality.entries.firstOrNull { it.level == level } }
-        val format = audioFormat ?: return resolved
+    fun actualStreamQuality(): Pair<btm.m.auraplayer.playback.StreamQuality?, String?> {
+        val resolvedLevel = streamInfo?.level?.takeIf { it.isNotBlank() }
+        val resolved = resolvedLevel?.let(::streamQualityOf)
+        val format = audioFormat ?: return resolved to resolvedLevel?.takeIf { resolved == null }
         val mime = format.sampleMimeType
         val bitrate = format.averageBitrate
-        // FLAC / ALAC 等无损编码直接判定为无损；有损编码按码率归到最接近的档位。
+        // 无损编码直接判定为无损档；有损编码需要可信码率才能分档，码率为 0 时不参与判断。
         val measured = when {
             mime == "audio/flac" || mime == "audio/alac" -> btm.m.auraplayer.playback.StreamQuality.LOSSLESS
             bitrate > 0 -> when {
@@ -1550,11 +1561,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 else -> btm.m.auraplayer.playback.StreamQuality.STANDARD
             }
             else -> null
-        } ?: return resolved
-        // 解析档位不低于实测档位时保留解析结果，Hi-Res 等高阶档位码率可能低于阈值，不能误判为降级。
+        } ?: return resolved to resolvedLevel?.takeIf { resolved == null }
+        // 只有实测明显低于解析档位时才采信实测；解析档位不低于实测时保留解析结果，避免把 Hi-Res 误判成降级。
         val resolvedIndex = resolved?.let { btm.m.auraplayer.playback.StreamQuality.entries.indexOf(it) } ?: -1
         val measuredIndex = btm.m.auraplayer.playback.StreamQuality.entries.indexOf(measured)
-        return if (measuredIndex < resolvedIndex) measured else resolved
+        return if (measuredIndex < resolvedIndex) measured to null else resolved to resolvedLevel?.takeIf { resolved == null }
     }
 
     fun currentResolvedChannel(): ResolvedAudioChannel {

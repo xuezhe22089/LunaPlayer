@@ -55,6 +55,9 @@ object LxQualities {
         "atmos", "atmos_plus", "dolby", "sky", "vivid", "master",
     )
 
+    /** 已知档位名到档位的索引，供显示层把私有音源档位名换算成播放器档位。 */
+    val knownLevels: Map<String, LxQuality> = known.associateBy { it.level }
+
     fun of(level: String): LxQuality = known.firstOrNull { it.level == level } ?: LxQuality(
         level = level,
         label = level,
