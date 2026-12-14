@@ -103,6 +103,12 @@ internal fun CloudHubPage(
     LaunchedEffect(model.bodianAccount) {
         if (model.bodianAccount != null && model.bodianPlaylists.isEmpty()) model.refreshBodian()
     }
+    // 云端页的波点区块同样显示推荐内容，首页换成别的来源时这里也能看到。
+    LaunchedEffect(showBodian) { if (showBodian) model.refreshBodianDiscover() }
+    val hubBodianDiscover = model.bodianDiscover
+    val hubBodianSingles = key(hubBodianDiscover?.singles) {
+        rememberCloudSingles(shuffleOnRefresh = false) { _, _ -> hubBodianDiscover?.singles.orEmpty() }
+    }
     LaunchedEffect(showNetease, user?.userId) {
         if (showNetease && user != null) model.refreshCloudHubExtras(force = false)
     }
@@ -312,7 +318,11 @@ internal fun CloudHubPage(
                 }
             }
             if (showQq) qqSection(model, settings.cloudShowVipLevel, pageMargin, loginQq, openQqPurchased, openQqCharts)
-            if (model.bodianAccount != null && showBodian) bodianSection(model, pageMargin, { bodianLoginVisible = true }, onSearch)
+            if (model.bodianAccount != null && showBodian) {
+                bodianSection(model, pageMargin, { bodianLoginVisible = true }, onSearch, hubBodianDiscover, hubBodianSingles) {
+                    model.refreshBodianDiscover(force = true)
+                }
+            }
         }
     }
     if (bodianLoginVisible) {
@@ -325,7 +335,7 @@ internal fun CloudHubPage(
 }
 
 /**
- * 波点首页。波点没有推荐流接口，只能展示账号与歌单，因此直接复用云端页的波点区块。
+ * 波点首页。分区沿用网易云、QQ 首页的卡片样式：账号与喜欢、我的歌单、今日精选、推荐单曲、推荐歌单。
  */
 @Composable
 internal fun BodianHomePage(
@@ -335,9 +345,16 @@ internal fun BodianHomePage(
     onSearch: () -> Unit,
 ) {
     var loginVisible by remember { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
     val pageMargin = LocalAuraLayout.current.pageMargin
     LaunchedEffect(model.bodianAccount) {
         if (model.bodianAccount != null && model.bodianPlaylists.isEmpty()) model.refreshBodian()
+    }
+    LaunchedEffect(refresh) { model.refreshBodianDiscover(force = refresh > 0) }
+    val discover = model.bodianDiscover
+    // 推荐数据到达后重建一次，让单曲区块用新数据重新加载。
+    val singles = key(discover?.singles) {
+        rememberCloudSingles(shuffleOnRefresh = false) { _, _ -> discover?.singles.orEmpty() }
     }
     LazyColumn(
         pageContentModifier(),
@@ -347,7 +364,7 @@ internal fun BodianHomePage(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        bodianSection(model, pageMargin, { loginVisible = true }, onSearch)
+        bodianSection(model, pageMargin, { loginVisible = true }, onSearch, discover, singles) { refresh++ }
     }
     if (loginVisible) {
         BodianLoginDialog(
@@ -363,6 +380,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.bodianSection(
     pageMargin: androidx.compose.ui.unit.Dp,
     onLoginClick: () -> Unit,
     onSearch: () -> Unit,
+    discover: btm.m.auraplayer.data.BodianApi.BodianDiscover?,
+    singles: CloudSinglesState?,
+    onRetry: () -> Unit,
 ) {
     val account = model.bodianAccount
     val fond = model.bodianPlaylists.firstOrNull { it.specialType == 1 }
@@ -396,6 +416,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.bodianSection(
             PaddingValues(horizontal = pageMargin),
         )
     }
+    // 我的歌单：按用户要求放在今日精选上面。
     if (mine.isNotEmpty()) item("bodian_library_card") {
         CloudLibraryTabsCard(
             loggedIn = true,
@@ -416,6 +437,60 @@ private fun androidx.compose.foundation.lazy.LazyListScope.bodianSection(
             onOpenAlbum = {},
             modifier = Modifier.padding(horizontal = pageMargin),
         )
+    }
+    // 今日精选：波点的个性化歌单，每张卡片是一组现成歌曲。
+    val featured = discover?.featured.orEmpty()
+    if (featured.isNotEmpty()) {
+        item("bodian_featured_title") {
+            Box(Modifier.padding(horizontal = pageMargin)) {
+                HomeSectionHeader(tr("today_for_you", "今日精选"))
+            }
+        }
+        item("bodian_featured") {
+            LazyRow(contentPadding = PaddingValues(horizontal = pageMargin), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                spotlightItems(
+                    featured.map { item ->
+                        CloudSpotlightCard(
+                            key = "bodian-featured-${item.index}",
+                            eyebrow = item.subtitle.ifBlank { tr("bodian_music", "波点音乐") },
+                            title = item.title,
+                            artwork = item.artwork,
+                            onOpen = { model.openBodianFeatured(item) },
+                            onPlay = { model.play(item.songs, 0) },
+                        )
+                    },
+                    bannerTheme = null,
+                    isBlurBg = false,
+                )
+            }
+        }
+    }
+    if (singles != null && discover?.singles?.isNotEmpty() == true) item("bodian_singles") {
+        CloudSinglesSection(model = model, state = singles, horizontalPadding = pageMargin, showTitle = true)
+    }
+    // 推荐歌单：接口按分类分组返回，第一组固定标题为推荐歌单，其余沿用分类名。
+    discover?.groups.orEmpty().filter { it.second.isNotEmpty() }.forEachIndexed { index, (title, playlists) ->
+        item("bodian_group_title_$index") {
+            Box(Modifier.padding(horizontal = pageMargin)) {
+                HomeSectionHeader(if (index == 0) tr("recommended_playlists", "推荐歌单") else title)
+            }
+        }
+        item("bodian_group_$index") {
+            LazyRow(contentPadding = PaddingValues(horizontal = pageMargin), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(playlists, key = { "bodian-playlist-${it.id}" }) { playlist ->
+                    CloudFeatureCard(playlist.name, playlist.artwork, Modifier.width(142.dp)) {
+                        model.openBodianPlaylist(playlist)
+                    }
+                }
+            }
+        }
+    }
+    if (model.bodianDiscoverFailed) {
+        item("bodian_discover_failed") {
+            Box(Modifier.padding(horizontal = pageMargin)) {
+                CloudPagingFooter(model.bodianDiscoverLoading, true, onRetry)
+            }
+        }
     }
 }
 

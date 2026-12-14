@@ -140,8 +140,9 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         }
     }
 
-    /** 自用版内置 HelloWorld 音源；已有同名源时只跳过，避免重复导入。 */
+    /** 自用版内置 HelloWorld 音源；已有同名源时只跳过，避免重复导入。不接入音源的构建不执行。 */
     private fun seedBuiltinLxSource() {
+        if (!BuildConfig.BUILTIN_LX_SOURCE) return
         ioScope.launch {
             runCatching {
                 val script = assets.open("lx/helloworld.js").bufferedReader(Charsets.UTF_8).use { it.readText() }

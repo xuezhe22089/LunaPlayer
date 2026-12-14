@@ -301,7 +301,7 @@ internal fun CloudHomePage(
 private const val CloudSingleCount = 25
 private const val CloudRecentCount = 9
 
-private class CloudSinglesState {
+internal class CloudSinglesState {
     var tracks by mutableStateOf<List<Song>>(emptyList())
     var loading by mutableStateOf(true)
     var refresh by mutableIntStateOf(0)
@@ -309,7 +309,7 @@ private class CloudSinglesState {
 }
 
 @Composable
-private fun rememberCloudSingles(
+internal fun rememberCloudSingles(
     shuffleOnRefresh: Boolean = true,
     load: suspend (refresh: Int, previous: Set<String>) -> List<Song>,
 ): CloudSinglesState {
@@ -335,7 +335,7 @@ private fun rememberCloudSingles(
 }
 
 @Composable
-private fun CloudSinglesSection(
+internal fun CloudSinglesSection(
     model: AuraViewModel,
     state: CloudSinglesState,
     horizontalPadding: Dp = 0.dp,
@@ -628,7 +628,7 @@ internal fun CloudRecommendedPage(model: AuraViewModel, padding: PaddingValues) 
     }
 }
 
-private data class CloudSpotlightCard(
+internal data class CloudSpotlightCard(
     val key: String,
     val eyebrow: String,
     val title: String,
@@ -637,7 +637,7 @@ private data class CloudSpotlightCard(
     val onPlay: () -> Unit,
 )
 
-private fun androidx.compose.foundation.lazy.LazyListScope.spotlightItems(
+internal fun androidx.compose.foundation.lazy.LazyListScope.spotlightItems(
     cards: List<CloudSpotlightCard>,
     bannerTheme: HomeBannerTheme?,
     isBlurBg: Boolean,
@@ -773,7 +773,7 @@ private fun rememberSpotlightCards(
 }
 
 @Composable
-private fun CloudSpotlightTile(
+internal fun CloudSpotlightTile(
     card: CloudSpotlightCard,
     bannerTheme: HomeBannerTheme? = null,
     isBlurBg: Boolean = false,
@@ -856,7 +856,7 @@ private fun CloudSpotlightTile(
 }
 
 @Composable
-private fun CloudFeatureCard(title: String, artwork: String, modifier: Modifier, onClick: () -> Unit) {
+internal fun CloudFeatureCard(title: String, artwork: String, modifier: Modifier, onClick: () -> Unit) {
     Box(modifier.height(174.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)) {
         Artwork(artwork, Modifier.fillMaxSize(), cornerRadius = 18.dp, adaptIrregular = false)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = .78f)))))

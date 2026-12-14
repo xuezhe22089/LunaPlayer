@@ -27,6 +27,9 @@ val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrEmpty()
 val buildDate = LocalDate.now().toString().replace('-', '.')
+// 打包变体：加 -PlunaNoSource=true 出「不接入音源」的包——剔除内置音源脚本，启动不注册任何音源。
+// 不加该参数时行为与自用版完全一致。
+val noBuiltinSource = providers.gradleProperty("lunaNoSource").orNull?.toBoolean() == true
 
 android {
     namespace = "btm.m.auraplayer"
@@ -44,9 +47,10 @@ android {
         applicationId = "btm.m.auraplayer.luna"
         minSdk = 33
         targetSdk = 37
-        versionCode = 26121406
-        versionName = "1.0.2-luna-selfuse"
+        versionCode = if (noBuiltinSource) 26121504 else 26121503
+        versionName = if (noBuiltinSource) "1.0.2-luna-nosrc" else "1.0.2-luna-selfuse"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
+        buildConfigField("boolean", "BUILTIN_LX_SOURCE", if (noBuiltinSource) "false" else "true")
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -65,6 +69,7 @@ android {
     // 打包时剔除内置音源脚本（源文件保留在仓库里）。aapt 只按文件名匹配，不能带路径。
     androidResources {
         ignoreAssetsPatterns += listOf("feichangdao.js")
+        if (noBuiltinSource) ignoreAssetsPatterns += listOf("helloworld.js")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -3,6 +3,9 @@ package btm.m.auraplayer.data
 import btm.m.auraplayer.playback.PlaybackStreams
 import btm.m.auraplayer.playback.StreamInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -323,8 +326,10 @@ class BodianApi(
             id = id,
             name = json.optString("name"),
             count = json.optInt("musicCount"),
-            artwork = json.optString("pic").ifBlank { json.optString("cover") },
+            artwork = json.optString("pic").ifBlank { json.optString("cover") }.replaceFirst("http://", "https://"),
             provider = PROVIDER_BODIAN,
+            // 取曲目时必须带回歌单自己的 sourceType，用错会取不到歌或报参数错误。
+            sourceType = json.optInt("sourceType"),
         )
     }
 
@@ -414,5 +419,74 @@ class BodianApi(
             audioCache[cacheKey] = url to (now + AUDIO_TTL_MS)
         }
         return url
+    }
+
+    // ---------- 推荐 ----------
+
+    /** 个性化歌单。它不是真实歌单，只是一组歌曲，没有独立封面，封面取第一首歌的专辑图。 */
+    class BodianFeatured(val index: Int, val title: String, val subtitle: String, val songs: List<Song>) {
+        val artwork: String get() = songs.firstOrNull { it.artwork.isNotBlank() }?.artwork.orEmpty()
+    }
+
+    /** 推荐首页的一次快照。三块内容相互独立，任何一块失败不影响其余。 */
+    class BodianDiscover(
+        val featured: List<BodianFeatured>,
+        val groups: List<Pair<String, List<CloudPlaylist>>>,
+        val singles: List<Song>,
+    ) {
+        val isEmpty: Boolean get() = featured.isEmpty() && groups.all { it.second.isEmpty() } && singles.isEmpty()
+    }
+
+    /** 个性化歌单的索引只有 0 到 3 有效，越界服务端直接返回 500。 */
+    private val featuredIndexes = 0..3
+
+    suspend fun discover(): BodianDiscover = coroutineScope {
+        val featured = async { runCatching { featuredPlaylists() }.getOrDefault(emptyList()) }
+        val groups = async { runCatching { recommendedPlaylistGroups() }.getOrDefault(emptyList()) }
+        val singles = async { runCatching { recommendedSongs() }.getOrDefault(emptyList()) }
+        BodianDiscover(featured.await(), groups.await(), singles.await().distinctBy { it.key })
+    }
+
+    suspend fun featuredPlaylists(): List<BodianFeatured> = coroutineScope {
+        featuredIndexes.map { index ->
+            async { runCatching { featuredPlaylist(index) }.getOrNull() }
+        }.awaitAll().filterNotNull()
+    }
+
+    private suspend fun featuredPlaylist(index: Int): BodianFeatured? {
+        val data = execute("/api/service/home/aiPlaylistDetail", mapOf("index" to index.toString()), null, "GET")
+        val songs = parseSongs(data.optJSONArray("musicList"))
+        if (songs.isEmpty()) return null
+        return BodianFeatured(
+            index,
+            data.optString("title"),
+            data.optString("subTitle").trim('「', '」'),
+            songs,
+        )
+    }
+
+    /** 按分类分组的推荐歌单。同一个歌单会出现在多个分类里，只保留第一次出现的位置。 */
+    suspend fun recommendedPlaylistGroups(): List<Pair<String, List<CloudPlaylist>>> {
+        val data = execute("/api/service/finds/playlist", emptyMap(), null, "GET")
+        val groups = data.optJSONArray("lists") ?: return emptyList()
+        val seen = HashSet<Long>()
+        return (0 until groups.length()).mapNotNull { groupIndex ->
+            val group = groups.optJSONObject(groupIndex) ?: return@mapNotNull null
+            val array = group.optJSONArray("playLists") ?: return@mapNotNull null
+            val playlists = (0 until array.length())
+                .mapNotNull { parsePlaylist(array.optJSONObject(it)) }
+                .filter { seen.add(it.id) }
+            if (playlists.isEmpty()) null else group.optString("title") to playlists
+        }
+    }
+
+    /** 推荐单曲：每日推荐列表加上「偶遇心动单曲」模块，合并去重。 */
+    suspend fun recommendedSongs(): List<Song> {
+        val recommended = execute("/api/service/music/recommendList", emptyMap(), null, "GET")
+            .optJSONArray("musicList")
+        // moduleId 3 是首页的「偶遇心动单曲」模块。
+        val encounter = execute("/api/service/home/module", mapOf("moduleId" to "3"), null, "GET")
+            .optJSONArray("musicList")
+        return (parseSongs(recommended) + parseSongs(encounter)).distinctBy { it.key }
     }
 }

@@ -33,7 +33,7 @@ data class MusicCollection(val key: String, val title: String, val subtitle: Str
 data class LocalPlaylist(val id: String, val name: String, val songKeys: List<String>)
 data class MusicDirectory(val title: String, val collections: List<MusicCollection>, val artists: Boolean = false)
 
-data class CloudPlaylist(val id: Long, val name: String, val count: Int, val artwork: String, val specialType: Int = 0, val creatorId: Long = 0, val provider: String = "")
+data class CloudPlaylist(val id: Long, val name: String, val count: Int, val artwork: String, val specialType: Int = 0, val creatorId: Long = 0, val provider: String = "", val sourceType: Int = 0)
 data class CloudAccount(val userId: Long, val nickname: String, val avatar: String)
 data class CloudVipInfo(
     val label: String = "",

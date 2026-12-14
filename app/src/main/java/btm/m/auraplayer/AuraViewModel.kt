@@ -324,6 +324,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var bodianLoading by mutableStateOf(false); private set
     /** 红心歌单里的曲目 id，用于红心按钮状态；只覆盖第一页。 */
     var bodianLikedIds by mutableStateOf<Set<Long>>(emptySet()); private set
+    var bodianDiscover by mutableStateOf<BodianApi.BodianDiscover?>(null); private set
+    var bodianDiscoverLoading by mutableStateOf(false); private set
+    var bodianDiscoverFailed by mutableStateOf(false); private set
     private val bodianLiking = mutableSetOf<Long>()
     var qqVipInfo by mutableStateOf(CloudVipInfo()); private set
     var savedQqAccounts by mutableStateOf<List<StoredCloudAccount>>(emptyList()); private set
@@ -508,7 +511,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 波点没有推荐接口，云端页只展示红心歌单与自建歌单。 */
+    /** 波点账号的红心歌单与自建歌单。推荐内容另见 [refreshBodianDiscover]。 */
     fun refreshBodian() {
         if (!app.bodianSession.hasCredentials || bodianLoading) return
         bodianLoading = true
@@ -530,6 +533,41 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openBodianPlaylist(playlist: CloudPlaylist) = openCloudPlaylist(playlist)
+
+    /** 波点首页的推荐内容。不登录也能拿到，登录后按账号个性化。 */
+    fun refreshBodianDiscover(force: Boolean = false) {
+        if (bodianDiscoverLoading || (!force && bodianDiscover?.isEmpty == false)) return
+        bodianDiscoverLoading = true
+        bodianDiscoverFailed = false
+        viewModelScope.launch {
+            try {
+                val result = cloudSection { app.bodian.discover() }
+                bodianDiscover = result
+                bodianDiscoverFailed = result == null || result.isEmpty
+            } finally {
+                bodianDiscoverLoading = false
+            }
+        }
+    }
+
+    /** 个性化歌单不是真实歌单，只是一组歌曲，直接以现成曲目打开。 */
+    fun openBodianFeatured(featured: BodianApi.BodianFeatured) {
+        if (!cloudEnabled || featured.songs.isEmpty()) return
+        val playlist = CloudPlaylist(0, featured.title, featured.songs.size, featured.artwork, provider = PROVIDER_BODIAN)
+        val content = CloudPlaylistContent(playlist, "bodian_featured").apply {
+            songs = featured.songs
+            hasMore = false
+        }
+        pushCollection(
+            MusicCollection("cloud:bodian:featured:${featured.index}", featured.title, "", featured.songs, featured.artwork),
+            content,
+        )
+    }
+
+    /** 波点歌单取曲目时要带的 source 参数。红心歌单固定为 5，其余优先用歌单自己的 sourceType。 */
+    private fun bodianPlaylistSource(playlist: CloudPlaylist): String =
+        if (playlist.specialType == 1) BodianApi.SOURCE_FOND
+        else playlist.sourceType.takeIf { it > 0 }?.toString() ?: "5"
 
     /** 波点红心写入账号的系统红心歌单（与官方 App 一致），不走本地收藏。 */
     private fun toggleBodianFavorite(song: Song) {
@@ -2165,7 +2203,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     "qq_chart" -> app.qq.chartSongs(content.playlist.id, content.remoteId, content.offset, refresh)
                     else -> when {
                         isBodian -> {
-                            val source = if (content.playlist.specialType == 1) BodianApi.SOURCE_FOND else "5"
+                            val source = bodianPlaylistSource(content.playlist)
                             app.bodian.playlistTracks(remoteId, source, content.offset)
                                 .let { (songs, hasMore) ->
                                     CloudPage(songs, content.offset + songs.size, hasMore, songs.size)
@@ -2769,7 +2807,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val isBodian = content.playlist.provider == PROVIDER_BODIAN
         val qqSessionGeneration = qqGeneration
         val remoteId = content.remoteId.ifBlank { content.playlist.id.toString() }
-        val bodianSource = if (content.playlist.specialType == 1) BodianApi.SOURCE_FOND else "5"
+        val bodianSource = bodianPlaylistSource(content.playlist)
         viewModelScope.launch {
             try {
                 val all = mutableListOf<Song>()
@@ -2951,11 +2989,19 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         cloudContents[key] = content
         val generation = cloudGeneration
         val isQq = playlist.provider == PROVIDER_QQ
+        // 此前波点歌单也走网易云接口取曲目，必然取不到，这里按来源分流。
+        val isBodian = playlist.provider == PROVIDER_BODIAN
+        val bodianSource = bodianPlaylistSource(playlist)
         val qqGen = qqGeneration
         cloudHomePlayJob?.cancel()
         cloudHomePlayJob = viewModelScope.launch {
             try {
-                val page = if (isQq) app.qq.playlistSongs(playlist.id) else app.api.playlistSongs(playlist.id)
+                val page = when {
+                    isBodian -> app.bodian.playlistTracks(playlist.id.toString(), bodianSource, 0)
+                        .let { (songs, hasMore) -> CloudPage(songs, songs.size, hasMore, songs.size) }
+                    isQq -> app.qq.playlistSongs(playlist.id)
+                    else -> app.api.playlistSongs(playlist.id)
+                }
                 ensureActive()
                 if (generation != cloudGeneration || (isQq && qqGen != qqGeneration)) return@launch
                 content.songs = page.items
