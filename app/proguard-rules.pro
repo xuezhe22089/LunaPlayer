@@ -17,3 +17,6 @@
 -dontwarn javax.imageio.stream.ImageOutputStream
 -dontwarn javax.swing.filechooser.FileFilter
 -dontwarn sun.security.action.GetPropertyAction
+
+# materialkolor 只引用编译期存在的 DynamicScheme$Platform 常量类，运行期不需要，R8 缺类告警忽略
+-dontwarn com.materialkolor.**
