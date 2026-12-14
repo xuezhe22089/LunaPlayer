@@ -44,8 +44,8 @@ android {
         applicationId = "btm.m.auraplayer.luna"
         minSdk = 33
         targetSdk = 37
-        versionCode = 26121401
-        versionName = "1.0.2-luna"
+        versionCode = 26121402
+        versionName = "1.0.2-luna-selfuse"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -64,7 +64,7 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     // 打包时剔除内置音源脚本（源文件保留在仓库里）。aapt 只按文件名匹配，不能带路径。
     androidResources {
-        ignoreAssetsPatterns += listOf("helloworld.js", "feichangdao.js")
+        ignoreAssetsPatterns += listOf("feichangdao.js")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

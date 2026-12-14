@@ -10,6 +10,10 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okio.Path.Companion.toOkioPath
 
 class AuraApplication : Application(), SingletonImageLoader.Factory {
@@ -36,6 +40,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var lyricLibrary: btm.m.auraplayer.lyrics.LyricLibraryStore; private set
     lateinit var lyricsRepository: btm.m.auraplayer.lyrics.LyricsRepository; private set
     lateinit var floatingLyrics: FloatingLyricsSettings; private set
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     lateinit var floatingLyricsController: btm.m.auraplayer.ui.FloatingLyricsOverlayController; private set
     lateinit var hyperIslandLyrics: HyperIslandLyricsSettings; private set
     lateinit var lyriconProviderController: btm.m.auraplayer.playback.LyriconProviderController; private set
@@ -100,6 +105,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         bodianSession = BodianSession.decode(session.readBodian())
         bodian = BodianApi(deviceId = ::bodianDeviceId, session = { bodianSession })
         lxSources = LxSourceManager(this)
+        seedBuiltinLxSource()
         audioRouter = AudioSourceRouter(
             modeProvider = { settings.value.audioSourceRoutingMode },
             neteaseApi = { api },
@@ -133,6 +139,19 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
             btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(this)
         }
     }
+
+    /** 自用版内置 HelloWorld 音源；已有同名源时只跳过，避免重复导入。 */
+    private fun seedBuiltinLxSource() {
+        ioScope.launch {
+            runCatching {
+                val script = assets.open("lx/helloworld.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val builtinName = LxScriptMeta.parse(script)["name"].orEmpty()
+                if (builtinName.isNotBlank() && lxSources.all().any { it.name == builtinName }) return@launch
+                lxSources.import(script, "builtin://helloworld.js", "HelloWorld")
+            }
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         cutoutRingController.onConfigurationChanged()
