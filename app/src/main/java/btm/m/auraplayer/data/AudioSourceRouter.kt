@@ -259,8 +259,9 @@ class AudioSourceRouter(
             "netease" -> {
                 val songId = query.remoteId.toLongOrNull() ?: throw IOException("无效的网易云歌曲 ID")
                 val url = neteaseApi().resolveBlocking(songId, query.requestedLevel)
+                // 平台可能静默降级，实际档位以解析接口写回的记录为准，取不到时留空而不是冒充请求档位。
                 val info = PlaybackStreams.records[songId]
-                    ?: StreamInfo(level = query.requestedLevel, codec = "", bitrate = 0, sampleRate = 0)
+                    ?: StreamInfo(level = "", codec = "", bitrate = 0, sampleRate = 0)
                 ResolvedAudioStream(
                     url = url,
                     channel = ResolvedAudioChannel.OFFICIAL,
@@ -274,7 +275,7 @@ class AudioSourceRouter(
                 val mid = query.remoteId.ifBlank { throw IOException("无效的 QQ 音乐 songmid") }
                 val url = qqApi().resolveBlocking(mid, query.requestedLevel)
                 val info = PlaybackStreams.qqRecords[mid]
-                    ?: StreamInfo(level = query.requestedLevel, codec = "", bitrate = 0, sampleRate = 0)
+                    ?: StreamInfo(level = "", codec = "", bitrate = 0, sampleRate = 0)
                 ResolvedAudioStream(
                     url = url,
                     channel = ResolvedAudioChannel.OFFICIAL,

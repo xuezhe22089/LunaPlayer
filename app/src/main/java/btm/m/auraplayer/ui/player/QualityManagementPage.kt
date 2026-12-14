@@ -39,7 +39,9 @@ internal fun QualityManagementPage(
         mode == AudioSourceRoutingMode.OFFICIAL_ONLY
     val official = model.qualityDetails
     val privateQualities = model.currentLxQualityOptions()
-    val currentLevel = model.streamInfo?.level
+    val requestedLevel = model.streamInfo?.level
+    // 选中标记按实际播放档位判断；解码器尚未出声时退回解析结果。
+    val playingLevel = model.actualStreamQuality() ?: requestedLevel
     val currentChannel = model.currentResolvedChannel()
     var sourceModeExpanded by remember { mutableStateOf(false) }
     var wifiExpanded by remember { mutableStateOf(false) }
@@ -65,17 +67,36 @@ internal fun QualityManagementPage(
                     color = sheetForeground().copy(alpha = .68f),
                 )
                 Spacer(Modifier.height(8.dp))
-                val sourceLabel = model.streamInfo?.resolvedBy?.takeIf { it.isNotBlank() }
-                    ?: if (currentChannel == ResolvedAudioChannel.PRIVATE) tr("private_source", "私有音源")
-                    else tr("official_source", "官方音源")
-                val qualityLabel = currentLevel?.let { level ->
-                    StreamQuality.entries.firstOrNull { it.level == level }?.let(::quickOrFullLabel) ?: level
-                } ?: tr("quality_waiting", "等待解析")
-                val bitrate = model.streamInfo?.bitrate?.takeIf { it > 0 }?.let { "${it / 1000} kbps" }
+                val resolvedSource = model.streamInfo?.resolvedBy?.takeIf { it.isNotBlank() }
+                // 解析期间不按歌曲来源猜通道，按当前音源模式显示即将使用的通道，避免私有优先时误显示“官方音源”。
+                val sourceLabel = resolvedSource ?: when {
+                    mode == AudioSourceRoutingMode.PRIVATE_FIRST_FALLBACK_OFFICIAL ||
+                        mode == AudioSourceRoutingMode.PRIVATE_ONLY -> tr("private_source_resolving", "私有音源 · 解析中")
+                    else -> tr("official_source_resolving", "官方音源 · 解析中")
+                }
+                val actualQuality = model.actualStreamQuality()
+                val qualityLabel = actualQuality?.let(::quickOrFullLabel)
+                    ?: model.streamInfo?.level?.takeIf { it.isNotBlank() }
+                    ?: tr("quality_waiting", "等待解析")
+                val bitrate = model.audioFormat?.averageBitrate?.takeIf { it > 0 }
+                    ?: model.streamInfo?.bitrate?.takeIf { it > 0 }
+                val bitrateText = bitrate?.let { "${it / 1000} kbps" }
+                val codecText = model.audioFormat?.sampleMimeType
+                    ?.let { btm.m.auraplayer.playback.AudioDetails.codecFor(it) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: model.streamInfo?.codec?.takeIf { it.isNotBlank() }?.uppercase()
+                // 请求档位高于实际播放档位时提示降级，请求档位来自播放地址里的 quality 参数。
+                val requestedLevel = model.requestedStreamQualityLevel()
+                val actualLevel = actualQuality
+                val downgraded = requestedLevel != null && actualLevel != null &&
+                    StreamQuality.entries.indexOfFirst { it.level == requestedLevel } >
+                    StreamQuality.entries.indexOf(actualLevel)
                 Text(
                     buildString {
                         append(sourceLabel).append(" · ").append(qualityLabel)
-                        bitrate?.let { append(" · ").append(it) }
+                        codecText?.let { append(" · ").append(it) }
+                        bitrateText?.let { append(" · ").append(it) }
+                        if (downgraded) append(" · ").append(tr("quality_downgraded", "已降级"))
                         if (model.manualQualityActive) append(" · ").append(tr("quality_manual", "手动选择"))
                     },
                     style = MiuixTheme.textStyles.body2,
@@ -175,7 +196,7 @@ internal fun QualityManagementPage(
                     QualityRowData(
                         title = quickOrFullLabel(cloud.quality),
                         summary = cloudDetail(cloud, song.duration),
-                        selected = currentChannel == ResolvedAudioChannel.OFFICIAL && cloud.quality.level == currentLevel,
+                        selected = currentChannel == ResolvedAudioChannel.OFFICIAL && cloud.quality.level == playingLevel,
                         enabled = mode != AudioSourceRoutingMode.PRIVATE_ONLY,
                         onClick = { model.selectQualityForCurrent(cloud.quality, ResolvedAudioChannel.OFFICIAL) },
                     )
@@ -195,7 +216,7 @@ internal fun QualityManagementPage(
                     QualityRowData(
                         title = quality.label,
                         summary = quality.detail,
-                        selected = currentChannel == ResolvedAudioChannel.PRIVATE && quality.stream.level == currentLevel,
+                        selected = currentChannel == ResolvedAudioChannel.PRIVATE && quality.stream.level == playingLevel,
                         enabled = mode != AudioSourceRoutingMode.OFFICIAL_ONLY,
                         onClick = { model.selectQualityForCurrent(quality.stream, ResolvedAudioChannel.PRIVATE) },
                     )

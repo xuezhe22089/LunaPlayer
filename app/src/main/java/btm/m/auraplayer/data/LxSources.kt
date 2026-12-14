@@ -665,6 +665,23 @@ class LxSourceManager internal constructor(
     fun resolveBlocking(platform: String, musicInfo: JSONObject, level: String): String =
         resolveDetailedBlocking(platform, musicInfo, level).url
 
+    /**
+     * 脚本声明的是请求档位，实际返回的文件可能不同。地址扩展名能直接看出编码时以它为准，
+     * 看不出来时保留脚本声明值，交给解码器在出声后校正。
+     */
+    private fun actualLevelFromUrl(url: String, declaredLevel: String): String {
+        val path = url.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+        val isLossless = path.endsWith(".flac") || path.endsWith(".wav") || path.endsWith(".ape") ||
+            path.endsWith(".m4a") && declaredLevel in setOf("lossless", "hires", "flac", "flac24bit")
+        val isLossy = path.endsWith(".mp3") || path.endsWith(".m4a") || path.endsWith(".aac") || path.endsWith(".ogg")
+        val declaredLossless = declaredLevel in setOf("lossless", "hires", "flac", "flac24bit", "jymaster", "master")
+        return when {
+            declaredLossless && isLossy && !isLossless -> "exhigh"
+            !declaredLossless && isLossless -> "lossless"
+            else -> declaredLevel
+        }
+    }
+
     fun resolveDetailedBlocking(platform: String, musicInfo: JSONObject, level: String): LxResolution {
         val cacheKey = listOf(platform, musicInfo.toString(), level).joinToString("|")
         val now = System.currentTimeMillis()
@@ -689,7 +706,9 @@ class LxSourceManager internal constructor(
                     if (!url.startsWith("http://", ignoreCase = true) &&
                         !url.startsWith("https://", ignoreCase = true)
                     ) throw LxException("音源返回了非 HTTP 地址", source.name)
-                    val resolution = LxResolution(url, level, quality, source.name, platform = platform)
+                    // 脚本可能不按请求返回文件，从返回地址的扩展名判断实际编码，声明无损但给的是 MP3 时按实际档位记录。
+                    val resolvedLevel = actualLevelFromUrl(url, quality)
+                    val resolution = LxResolution(url, level, resolvedLevel, source.name, platform = platform)
                     synchronized(urlCache) {
                         if (urlCache.size > 64) urlCache.entries.removeAll { it.value.second <= now }
                         urlCache[cacheKey] = resolution to now + 3 * 60 * 1000L

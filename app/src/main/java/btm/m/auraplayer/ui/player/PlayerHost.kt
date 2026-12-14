@@ -2682,7 +2682,8 @@ internal fun PlayerProgressSection(
                 style = timeStyle,
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
-            val actualQuality = model.streamInfo?.level?.let { level -> StreamQuality.entries.firstOrNull { it.level == level } }
+            // 角标以实际播放档位为准：解码器读到的编码和码率优先，其次解析结果，都没有时显示加载中。
+            val actualQuality = model.actualStreamQuality()
             val usbStatus by model.app.effects.usbStatus.collectAsState()
             val usbExclusivePrefix = if (usbStatus is UsbExclusiveStatus.Active) "${tr("player_usb_exclusive_badge", "USB 独占")} · " else ""
             if (appearance.showAudioInfo && song.cloud) {
@@ -2701,7 +2702,7 @@ internal fun PlayerProgressSection(
                         add(
                             DropdownItem(
                                 quickQualityLabel(item),
-                                selected = item == (actualQuality ?: model.quality),
+                                selected = item == actualQuality,
                                 enabled = available.isEmpty() || item in available,
                                 onClick = { model.selectQualityForCurrent(item, model.currentResolvedChannel()) },
                             ),
@@ -2737,7 +2738,8 @@ internal fun PlayerProgressSection(
                                 .padding(horizontal = if (badgeBg != null) 11.dp else 7.dp, vertical = 2.dp),
                         ) {
                             Text(
-                                usbExclusivePrefix + qualityName(actualQuality ?: model.quality, song.isQq),
+                                usbExclusivePrefix + (actualQuality?.let { qualityName(it, song.isQq) }
+                                    ?: tr("quality_loading_short", "音质…")),
                                 color = badgeFg,
                                 fontSize = 11.sp,
                                 lineHeight = 13.sp,
