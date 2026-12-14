@@ -672,13 +672,18 @@ internal fun PlaylistToolbarMenu(
         }
     }
     SongSortToolbarMenu(
-        actions = listOf(
-            firstAction,
-            ToolbarMenuItem(tr("shuffle", "随机播放"), MiuixIcons.Symbol.ConvertFile.toImageVector()) {
+        actions = buildList {
+            add(firstAction)
+            if (cloud?.source == "playlist") {
+                add(ToolbarMenuItem(tr("copy_playlist_to_local", "复制到本地"), MiuixIcons.Symbol.Download.toImageVector()) {
+                    model.copyCloudPlaylistToLocal(cloud)
+                })
+            }
+            add(ToolbarMenuItem(tr("shuffle", "随机播放"), MiuixIcons.Symbol.ConvertFile.toImageVector()) {
                 if (tracks.isNotEmpty()) model.playCollection(tracks, shuffle = true, content = cloud)
-            },
-            ToolbarMenuItem(tr("multi_select", "多选"), MiuixIcons.Symbol.SelectAll.toImageVector(), onClick = onEnterMultiSelect),
-        ),
+            })
+            add(ToolbarMenuItem(tr("multi_select", "多选"), MiuixIcons.Symbol.SelectAll.toImageVector(), onClick = onEnterMultiSelect))
+        },
         sortOrder = sortOrder,
         onSelectSort = onSelectSort,
         companion = companion,

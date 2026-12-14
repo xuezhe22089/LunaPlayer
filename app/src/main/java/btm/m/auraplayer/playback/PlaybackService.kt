@@ -113,6 +113,11 @@ class PlaybackService : MediaSessionService() {
                         artist = spec.uri.getQueryParameter("ar").orEmpty(),
                         album = spec.uri.getQueryParameter("al").orEmpty(),
                         durationMs = spec.uri.getQueryParameter("d")?.toLongOrNull() ?: 0L,
+                        forcedChannel = when (spec.uri.getQueryParameter("force")) {
+                            "official" -> btm.m.auraplayer.data.ResolvedAudioChannel.OFFICIAL
+                            "private" -> btm.m.auraplayer.data.ResolvedAudioChannel.PRIVATE
+                            else -> null
+                        },
                     ),
                 )
                 PlaybackStreams.records[id] = resolved.streamInfo
@@ -139,6 +144,11 @@ class PlaybackService : MediaSessionService() {
                         artist = spec.uri.getQueryParameter("ar").orEmpty(),
                         album = spec.uri.getQueryParameter("al").orEmpty(),
                         durationMs = spec.uri.getQueryParameter("d")?.toLongOrNull() ?: 0L,
+                        forcedChannel = when (spec.uri.getQueryParameter("force")) {
+                            "official" -> btm.m.auraplayer.data.ResolvedAudioChannel.OFFICIAL
+                            "private" -> btm.m.auraplayer.data.ResolvedAudioChannel.PRIVATE
+                            else -> null
+                        },
                     ),
                 )
                 PlaybackStreams.bodianRecords[musicId] = resolved.streamInfo
@@ -169,6 +179,11 @@ class PlaybackService : MediaSessionService() {
                         durationMs = info.optLong("duration"),
                         lxPlatform = platform,
                         lxMusicInfo = info,
+                        forcedChannel = when (spec.uri.getQueryParameter("force")) {
+                            "official" -> btm.m.auraplayer.data.ResolvedAudioChannel.OFFICIAL
+                            "private" -> btm.m.auraplayer.data.ResolvedAudioChannel.PRIVATE
+                            else -> null
+                        },
                     ),
                 )
                 PlaybackStreams.lxRecords[remoteId] = resolved.streamInfo
@@ -185,6 +200,11 @@ class PlaybackService : MediaSessionService() {
                         artist = spec.uri.getQueryParameter("ar").orEmpty(),
                         album = spec.uri.getQueryParameter("al").orEmpty(),
                         durationMs = spec.uri.getQueryParameter("d")?.toLongOrNull() ?: 0L,
+                        forcedChannel = when (spec.uri.getQueryParameter("force")) {
+                            "official" -> btm.m.auraplayer.data.ResolvedAudioChannel.OFFICIAL
+                            "private" -> btm.m.auraplayer.data.ResolvedAudioChannel.PRIVATE
+                            else -> null
+                        },
                     ),
                 )
                 PlaybackStreams.qqRecords[mid] = resolved.streamInfo
@@ -216,7 +236,7 @@ class PlaybackService : MediaSessionService() {
                     val manualOverride = uri.getQueryParameter("manual") == "1"
                     val requestedQuality = StreamQuality.entries.firstOrNull { it.level == requestedLevel } ?: StreamQuality.STANDARD
                     val metered = !manualOverride && btm.m.auraplayer.data.NetworkTrafficPolicy.isMetered(this)
-                    val targetQuality = prefs.effectiveQuality(requestedQuality, metered)
+                    val targetQuality = if (manualOverride) requestedQuality else prefs.effectiveQuality(requestedQuality, metered)
                     val routingMode = app.settings.value.audioSourceRoutingMode
                     val baseScope = if (host == "netease") app.neteaseAudioCacheScope() else app.qqAudioCacheScope()
                     val scope = if (routingMode == btm.m.auraplayer.data.AudioSourceRoutingMode.OFFICIAL_FIRST_FALLBACK_PRIVATE ||
@@ -766,7 +786,7 @@ class PlaybackService : MediaSessionService() {
         }
         val notification: Notification = NotificationCompat.Builder(this, WIDGET_FALLBACK_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_aura)
-            .setContentTitle("Aura Player")
+            .setContentTitle("Luna Player")
             .setSilent(true)
             .build()
         startForeground(WIDGET_FALLBACK_NOTIFICATION_ID, notification)
@@ -971,3 +991,4 @@ class PlaybackService : MediaSessionService() {
         }
     }
 }
+

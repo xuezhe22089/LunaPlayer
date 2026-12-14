@@ -30,6 +30,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Timer
 import top.yukonga.miuix.kmp.icon.symbol.VolumeUp
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun PlayerActionsSheet(
@@ -54,6 +55,7 @@ internal fun PlayerActionsSheet(
     var audioInfoOpen by remember(song.key) { mutableStateOf(false) }
     var playlistOpen by remember(song.key) { mutableStateOf(false) }
     var playlistMounted by remember(song.key) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(show, song.key) { if (show) artists = model.resolveSongArtists(song) }
     LaunchedEffect(show, song.key) { if (show && song.cloud) model.refreshQualities() }
     LaunchedEffect(show) {
@@ -84,8 +86,14 @@ internal fun PlayerActionsSheet(
                     summary = "",
                     expressive = effectiveExpressive,
                 ) {
-                    playlistMounted = true
-                    playlistOpen = true
+                    // 上一次面板还在收起动画里时直接改 show 会被 Sheet 忽略，先卸掉再重新挂载。
+                    playlistMounted = false
+                    playlistOpen = false
+                    scope.launch {
+                        withFrameNanos { }
+                        playlistMounted = true
+                        playlistOpen = true
+                    }
                 }
                 if (song.cloud) {
                     if (song.netease) {
@@ -96,12 +104,26 @@ internal fun PlayerActionsSheet(
                     val summary = current?.let { cloudQualityText(it, model.streamInfo?.takeIf { s -> s.level == it.quality.level }, model.audioFormat, song.isQq) }
                         ?: model.streamInfo?.let { stream -> StreamQuality.entries.firstOrNull { it.level == stream.level }?.let { cloudQualityText(CloudQuality(it, AudioDetails()), stream, model.audioFormat, song.isQq) } }
                         ?: if (model.qualityLoading) tr("loading", "加载中…") else qualityName(model.quality, song.isQq)
-                    SheetDropdown(MiuixIcons.Symbol.AppRecording.toImageVector(), tr("select_quality", "选择音质"), summary,
-                        DropdownEntry(buildList {
-                            if (model.qualityError) add(DropdownItem(tr("quality_retry", "获取音质失败，点击重试"), onClick = model::refreshQualities))
-                            addAll(qualityDropdownItems(levels, current?.quality ?: model.quality, { cloudQualityText(it, isQq = song.isQq) }) { model.selectQuality(it.quality) })
-                            if (isEmpty()) add(DropdownItem(if (model.qualityLoading) tr("loading", "加载中…") else tr("quality_unavailable", "此歌曲暂无可用音质"), enabled = false))
-                        }), expressive = effectiveExpressive)
+                    MochiSheetPageLink(
+                        title = tr("quality_management", "音质管理"),
+                        enabled = true,
+                        anchor = { toggle, enabled ->
+                            SheetActionRow(
+                                icon = MiuixIcons.Symbol.AppRecording.toImageVector(),
+                                title = tr("quality_management", "音质管理"),
+                                summary = summary,
+                                enabled = enabled,
+                                expressive = effectiveExpressive,
+                                onClick = toggle,
+                            )
+                        },
+                    ) { onBack ->
+                        QualityManagementPage(
+                            model = model,
+                            expressive = effectiveExpressive,
+                            onBack = onBack,
+                        )
+                    }
                 }
                 SheetActionRow(MiuixIcons.Symbol.VolumeUp.toImageVector(), tr("audio_effects", "音效"), presetName(effectsState.current),
                     expressive = effectiveExpressive) { dismiss(); closePlayer(); openPage("audio_effects") }

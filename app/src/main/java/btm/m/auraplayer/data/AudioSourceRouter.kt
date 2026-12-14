@@ -40,6 +40,8 @@ data class AudioTrackQuery(
     val durationMs: Long = 0L,
     val lxPlatform: String = "",
     val lxMusicInfo: JSONObject? = null,
+    /** 用户手动点选时的通道覆盖，null 表示按全局路由模式。 */
+    val forcedChannel: ResolvedAudioChannel? = null,
 )
 
 data class ResolvedAudioStream(
@@ -168,6 +170,18 @@ class AudioSourceRouter(
             append(query.remoteId.take(24))
             if (query.title.isNotBlank()) append("(${query.title.take(18)})")
         }
+        query.forcedChannel?.let { channel ->
+            val forced = if (channel == ResolvedAudioChannel.OFFICIAL) {
+                resolveOfficialBlocking(query)
+            } else {
+                resolvePrivateLxBlocking(query)
+            }
+            if (forced == null || !forced.url.startsWith("http", ignoreCase = true)) {
+                throw IOException(if (channel == ResolvedAudioChannel.OFFICIAL) "官方通道返回空地址" else "私有通道返回空地址")
+            }
+            lxSources().console.append("[路由][$trackLabel] 手动指定 ${if (channel == ResolvedAudioChannel.OFFICIAL) "官方" else "私有"} 命中 ${forced.sourceName}")
+            return forced
+        }
         return AudioSourceRoutingEngine.route(
             mode = mode,
             trackLabel = trackLabel,
@@ -200,7 +214,11 @@ class AudioSourceRouter(
         )
     }
 
-    fun queryFromSong(song: Song, level: String): AudioTrackQuery {
+    fun queryFromSong(
+        song: Song,
+        level: String,
+        forcedChannel: ResolvedAudioChannel? = null,
+    ): AudioTrackQuery {
         val provider = when {
             song.isQq -> PROVIDER_QQ
             song.isBodian -> PROVIDER_BODIAN
@@ -224,6 +242,7 @@ class AudioSourceRouter(
             durationMs = song.duration,
             lxPlatform = if (song.isLx) song.lxPlatformFromUri() else mapToLxPlatform(provider),
             lxMusicInfo = if (song.isLx) song.lxMusicInfoFromUri() else null,
+            forcedChannel = forcedChannel,
         )
     }
 

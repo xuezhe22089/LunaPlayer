@@ -128,7 +128,7 @@ object AudioFileTools {
             val comment = ByteArrayOutputStream()
             fun le(value: Int) { comment.write(byteArrayOf(value.toByte(), (value shr 8).toByte(), (value shr 16).toByte(), (value shr 24).toByte())) }
             fun text(value: String) { val bytes = value.toByteArray(UTF_8); le(bytes.size); comment.write(bytes) }
-            text("Aura Player")
+            text("Luna Player")
             val values = listOf("TITLE=${tags.title}", "ARTIST=${tags.artist}", "ALBUM=${tags.album}") +
                 listOfNotNull(tags.track.takeIf { it > 0 }?.let { "TRACKNUMBER=$it" }, tags.year.takeIf { it > 0 }?.let { "DATE=$it" })
             le(values.size); values.forEach(::text); blocks += 4 to comment.toByteArray()
@@ -156,3 +156,4 @@ object AudioFileTools {
         while (true) { val n = input.read(buffer); if (n < 0) break; output.write(buffer, 0, n) }
     }
 }
+

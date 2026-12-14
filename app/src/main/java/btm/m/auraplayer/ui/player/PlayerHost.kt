@@ -2652,11 +2652,24 @@ internal fun PlayerProgressSection(
                 val qualityItems = buildList {
                     if (model.qualityLoading) add(DropdownItem(tr("loading", "加载中…"), enabled = false))
                     if (model.qualityError) add(DropdownItem(tr("quality_retry", "获取音质失败，点击重试"), onClick = model::refreshQualities))
-                    val menuQualities = model.availableQualities.ifEmpty { actualQuality?.let { listOf(it) }.orEmpty() }
-                    menuQualities.forEach { item ->
-                        add(DropdownItem(qualityName(item, song.isQq), selected = item == (actualQuality ?: model.quality), onClick = { model.selectQuality(item) }))
+                    // 播放页只提供四档快捷切换，完整档位请到三条点里的音质管理。
+                    val quickQualities = listOf(
+                        StreamQuality.STANDARD,
+                        StreamQuality.HIGHER,
+                        StreamQuality.HIGH,
+                        StreamQuality.LOSSLESS,
+                    )
+                    val available = model.availableQualities
+                    quickQualities.forEach { item ->
+                        add(
+                            DropdownItem(
+                                quickQualityLabel(item),
+                                selected = item == (actualQuality ?: model.quality),
+                                enabled = available.isEmpty() || item in available,
+                                onClick = { model.selectQualityForCurrent(item, model.currentResolvedChannel()) },
+                            ),
+                        )
                     }
-                    if (isEmpty()) add(DropdownItem(tr("quality_unavailable", "此歌曲暂无可用音质"), enabled = false))
                 }
                 GlassIconDropdownMenu(
                     entry = DropdownEntry(qualityItems),
@@ -3906,8 +3919,15 @@ private fun Speaker(loud: Boolean, modifier: Modifier) {
     )
 }
 
-internal fun qualityName(value: StreamQuality, isQq: Boolean = false): String = if (isQq) {
-    when (value) {
+internal fun quickQualityLabel(value: StreamQuality): String = when (value) {
+    StreamQuality.STANDARD -> tr("quality_quick_standard", "标准 128k")
+    StreamQuality.HIGHER -> tr("quality_quick_higher", "较高 192k")
+    StreamQuality.HIGH -> tr("quality_quick_high", "极高 320k")
+    StreamQuality.LOSSLESS -> tr("quality_quick_lossless", "无损 FLAC")
+    else -> qualityName(value)
+}
+
+internal fun qualityName(value: StreamQuality, isQq: Boolean = false): String = if (isQq) {    when (value) {
         StreamQuality.STANDARD -> tr("quality_standard", "标准")
         StreamQuality.HIGHER -> tr("quality_higher", "较高")
         StreamQuality.HIGH -> tr("qq_quality_high", "HQ 高品质")

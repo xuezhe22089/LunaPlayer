@@ -19,7 +19,7 @@
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
     <application android:name=".AuraApplication" android:allowBackup="false"
-        android:label="Aura Player" android:icon="@mipmap/ic_launcher"
+        android:label="Luna Player" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true" android:theme="@style/Theme.Aura"
         android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="true">

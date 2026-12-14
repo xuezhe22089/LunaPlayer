@@ -5,18 +5,16 @@
     android:height="108dp"
     android:viewportWidth="1000"
     android:viewportHeight="1000">
-    <!-- Align the supplied gradient with the foreground's 17% inset.
-         Fill the entire layer so the launcher can apply its own mask. -->
+    <!-- Luna Player wine backdrop. The launcher applies its own mask. -->
     <path android:pathData="M0,0H1000V1000H0Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:type="linear"
-                android:startX="329.77"
-                android:startY="170"
-                android:endX="670.23"
-                android:endY="830"
-                android:startColor="#FFFFFF"
-                android:endColor="#E8E8E8" />
+                android:type="radial"
+                android:centerX="500"
+                android:centerY="500"
+                android:gradientRadius="720"
+                android:startColor="#371015"
+                android:endColor="#5C2229" />
         </aapt:attr>
     </path>
 </vector>

@@ -654,6 +654,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun setAudioSourceRoutingMode(mode: AudioSourceRoutingMode) {
         updateSettings { it.copy(audioSourceRoutingMode = mode) }
         app.lxSources.clearCache()
+        reloadCurrentQuality(null, null, manual = false)
     }
 
     fun completeQqOfficialLogin(sessionCookie: String, onSuccess: () -> Unit = {}) {
@@ -1205,6 +1206,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         sourceId: Long = 0L,
         manualQuality: Boolean = false,
         qualityOverride: btm.m.auraplayer.playback.StreamQuality? = null,
+        forcedChannel: ResolvedAudioChannel? = null,
     ): MediaItem {
         val targetQuality = qualityOverride ?: when {
             song.isQq -> qqQuality
@@ -1221,6 +1223,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 appendQueryParameter("quality", targetQuality.level)
                 if (manualQuality) appendQueryParameter("manual", "1")
+                forcedChannel?.let { channel ->
+                    appendQueryParameter("force", if (channel == ResolvedAudioChannel.OFFICIAL) "official" else "private")
+                }
                 if (!song.isLx) {
                     if (song.title.isNotBlank()) appendQueryParameter("t", song.title)
                     if (song.artist.isNotBlank()) appendQueryParameter("ar", song.artist)
@@ -1517,6 +1522,75 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             finally { if (current?.key == song.key) qualityLoading = false }
         }
     }
+    val wifiQualityPreference: btm.m.auraplayer.playback.StreamQuality?
+        get() = playbackPreferences.wifiQuality
+
+    val manualQualityActive: Boolean
+        get() = controller?.currentMediaItem?.localConfiguration?.uri?.getQueryParameter("manual") == "1"
+
+    fun currentResolvedChannel(): ResolvedAudioChannel {
+        val resolvedBy = streamInfo?.resolvedBy.orEmpty()
+        if (resolvedBy.contains("私有")) return ResolvedAudioChannel.PRIVATE
+        return if (current?.isLx == true) ResolvedAudioChannel.PRIVATE else ResolvedAudioChannel.OFFICIAL
+    }
+
+    fun currentLxQualityOptions(): List<LxQuality> {
+        val song = current ?: return emptyList()
+        val platform = when {
+            song.isLx -> song.lxPlatformFromUri()
+            song.isQq -> LxPlatforms.QQ
+            song.isBodian -> LxPlatforms.KUWO
+            else -> LxPlatforms.NETEASE
+        }
+        return app.lxSources.supportedQualities(platform).map(LxQualities::of)
+    }
+
+    fun currentLxSourceName(): String {
+        val song = current ?: return ""
+        val platform = when {
+            song.isLx -> song.lxPlatformFromUri()
+            song.isQq -> LxPlatforms.QQ
+            song.isBodian -> LxPlatforms.KUWO
+            else -> LxPlatforms.NETEASE
+        }
+        return app.lxSources.resolvingSource(platform)?.name.orEmpty()
+    }
+
+    private fun reloadCurrentQuality(
+        quality: btm.m.auraplayer.playback.StreamQuality?,
+        channel: ResolvedAudioChannel?,
+        manual: Boolean,
+    ) {
+        val player = controller ?: return
+        val song = current ?: return
+        val index = player.currentMediaItemIndex
+        val position = player.currentPosition
+        val resume = player.playWhenReady
+        if (song.isQq) btm.m.auraplayer.playback.PlaybackStreams.qqRecords.remove(song.qqMid())
+        else if (song.netease) btm.m.auraplayer.playback.PlaybackStreams.records.remove(song.id)
+        streamInfo = null
+        player.replaceMediaItem(
+            index,
+            mediaItem(song, manualQuality = manual, qualityOverride = quality, forcedChannel = channel),
+        )
+        player.prepare()
+        player.playWhenReady = resume
+        position.takeIf { it > 0 }?.let { player.seekTo(index, it) }
+    }
+
+    /** 管理页点选：本次强制对应通道与档位，不被 Wi-Fi 期望或全局路由模式改写。 */
+    fun selectQualityForCurrent(value: btm.m.auraplayer.playback.StreamQuality, channel: ResolvedAudioChannel) {
+        reloadCurrentQuality(value, channel, manual = true)
+    }
+
+    fun setWifiQuality(value: btm.m.auraplayer.playback.StreamQuality?) {
+        playbackPreferences.wifiQuality = value
+        val player = controller ?: return
+        if (btm.m.auraplayer.data.NetworkTrafficPolicy.isMetered(app)) return
+        if (player.currentMediaItem?.localConfiguration?.uri?.getQueryParameter("manual") == "1") return
+        reloadCurrentQuality(null, null, manual = false)
+    }
+
     fun selectQuality(value: btm.m.auraplayer.playback.StreamQuality) {
         val player = controller
         val activeSong = current
@@ -2593,11 +2667,41 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
      * 本地歌单的曲目：本地曲库优先，其次是保存下来的云端引用。
      * 波点、落雪这类歌曲不会下载到本地，但依然要能在歌单里显示和播放。
      */
+    @Volatile private var localSongIndexCache: Pair<List<Song>, Map<String, Song>>? = null
+    @Volatile private var cloudRefsCache: Pair<Int, Map<String, Song>>? = null
+
+    private fun localSongIndex(): Map<String, Song> {
+        val snapshot = songs
+        localSongIndexCache?.let { (source, index) -> if (source === snapshot) return index }
+        return snapshot.associateBy { it.key }.also { localSongIndexCache = snapshot to it }
+    }
+
+    private fun cloudRefsCached(): Map<String, Song> {
+        val revision = history.revision
+        cloudRefsCache?.let { (sourceRevision, refs) -> if (sourceRevision == revision) return refs }
+        return history.cloudRefs().also { cloudRefsCache = revision to it }
+    }
+
     fun localPlaylistTracks(keys: List<String>): List<Song> {
         if (keys.isEmpty()) return emptyList()
-        val local = songs.associateBy { it.key }
-        val refs = history.cloudRefs()
+        val local = localSongIndex()
+        val refs = cloudRefsCached()
         return keys.mapNotNull { key -> local[key] ?: refs[key] }.distinctBy { it.key }
+    }
+
+    @Volatile private var localPlaylistRowsCache:
+        Triple<List<Song>, Int, List<Pair<LocalPlaylist, List<Song>>>>? = null
+
+    /** 歌单选择器一次取走全部行摘要，避免在弹层动画的每一帧重复解析曲库。 */
+    fun localPlaylistRows(): List<Pair<LocalPlaylist, List<Song>>> {
+        val snapshot = songs
+        val revision = history.revision
+        localPlaylistRowsCache?.let { (source, sourceRevision, rows) ->
+            if (source === snapshot && sourceRevision == revision) return rows
+        }
+        return history.playlists().map { playlist ->
+            playlist to localPlaylistTracks(playlist.songKeys)
+        }.also { localPlaylistRowsCache = Triple(snapshot, revision, it) }
     }
 
     fun addSongsToLocalPlaylist(playlistId: String, tracks: List<Song>) {
@@ -2615,6 +2719,62 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (trimmed.isEmpty()) return
         history.rememberCloudSongs(tracks)
         history.savePlaylists(history.playlists() + LocalPlaylist(java.util.UUID.randomUUID().toString(), trimmed, keys))
+    }
+
+    /** 把云端歌单完整抓取一次并复制成本地歌单，只做单向快照，不跟随云端变化。 */
+    fun copyCloudPlaylistToLocal(content: CloudPlaylistContent, onDone: ((Boolean, Int) -> Unit)? = null) {
+        if (!cloudEnabled || content.source != "playlist") return
+        val generation = cloudGeneration
+        val isQq = content.playlist.provider == PROVIDER_QQ
+        val isBodian = content.playlist.provider == PROVIDER_BODIAN
+        val qqSessionGeneration = qqGeneration
+        val remoteId = content.remoteId.ifBlank { content.playlist.id.toString() }
+        val bodianSource = if (content.playlist.specialType == 1) BodianApi.SOURCE_FOND else "5"
+        viewModelScope.launch {
+            try {
+                val all = mutableListOf<Song>()
+                var offset = 0
+                var pages = 0
+                while (pages++ < 50) {
+                    val page = when {
+                        isBodian -> app.bodian.playlistTracks(remoteId, bodianSource, offset)
+                            .let { (songs, hasMore) -> CloudPage(songs, offset + songs.size, hasMore, songs.size) }
+                        isQq -> app.qq.playlistSongs(content.playlist.id, offset)
+                        else -> app.api.playlistSongs(content.playlist.id, offset)
+                    }
+                    all += page.items
+                    if (!page.hasMore || page.items.isEmpty() || page.nextOffset <= offset) break
+                    offset = page.nextOffset
+                }
+                if (generation != cloudGeneration || isQq && qqSessionGeneration != qqGeneration) return@launch
+                val tracks = all.distinctBy { it.key }
+                if (tracks.isEmpty()) {
+                    Toast.makeText(app, tr("copy_playlist_empty", "歌单没有可复制的歌曲"), Toast.LENGTH_SHORT).show()
+                    onDone?.invoke(false, 0)
+                    return@launch
+                }
+                val baseName = content.playlist.name.ifBlank { tr("cloud_playlist", "云端歌单") }
+                val existing = history.playlists().mapTo(hashSetOf()) { it.name }
+                var target = baseName
+                var suffix = 2
+                while (target in existing) {
+                    target = "$baseName ($suffix)"
+                    suffix++
+                }
+                createLocalPlaylistWithSongs(target, tracks)
+                Toast.makeText(
+                    app,
+                    tr("copy_playlist_done", "已复制「%s」，共 %d 首歌曲").format(target, tracks.size),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                onDone?.invoke(true, tracks.size)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(app, tr("copy_playlist_failed", "复制歌单失败，请稍后重试"), Toast.LENGTH_SHORT).show()
+                onDone?.invoke(false, 0)
+            }
+        }
     }
 
     fun removeSongsFromLocalPlaylist(playlistId: String, songKeys: Set<String>) {

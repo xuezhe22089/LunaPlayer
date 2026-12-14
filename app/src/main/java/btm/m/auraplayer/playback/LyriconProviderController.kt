@@ -47,7 +47,7 @@ class LyriconProviderController(context: Context) {
         playerPackageName = appContext.packageName,
         logo = ProviderLogo.fromDrawable(appContext, R.drawable.ic_aura),
         metadata = ProviderMetadata.of(
-            "name" to "Aura Player",
+            "name" to "Luna Player",
             "description" to "Lyricon Provider for HyperLyrics Enhanced",
         ),
     )
@@ -210,3 +210,4 @@ private fun timedWords(
     }
     return words.takeIf(List<LyricWord>::isNotEmpty)
 }
+

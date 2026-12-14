@@ -41,11 +41,11 @@ android {
         }
     }
     defaultConfig {
-        applicationId = "btm.m.auraplayer"
+        applicationId = "btm.m.auraplayer.luna"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1020039
-        versionName = "1.0.2"
+        versionCode = 26121401
+        versionName = "1.0.2-luna"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -84,6 +84,12 @@ android {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+        getByName("debug") {
+            // 独立包从第一版起就用正式签名，保证 debug 与 release 可以互相覆盖升级。
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }

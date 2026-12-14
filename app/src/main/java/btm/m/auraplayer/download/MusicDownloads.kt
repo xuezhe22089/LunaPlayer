@@ -37,7 +37,7 @@ object MusicDownloads {
             val o = JSONObject(value as String)
             Song(o.getLong("id"), o.optString("title"), o.optString("artist"), o.optString("album"),
                 o.optLong("albumId"), o.optLong("artistId"), o.optLong("duration"), o.optString("uri"),
-                o.optString("artwork"), relativePath = "Music/Aura Player/", cloud = false,
+                o.optString("artwork"), relativePath = "Music/Luna Player/", cloud = false,
                 artists = btm.m.auraplayer.data.decodeSongArtists(o.optString("artists")))
         }.getOrNull()
     }.distinctBy { it.key }
@@ -149,7 +149,7 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
                 put(MediaStore.Audio.Media.MIME_TYPE, if (audio.codec == "flac") "audio/flac" else "audio/mpeg")
                 put(MediaStore.Audio.Media.TITLE, audio.tags.title); put(MediaStore.Audio.Media.ARTIST, audio.tags.artist)
                 put(MediaStore.Audio.Media.ALBUM, audio.tags.album)
-                put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/Aura Player/"); put(MediaStore.Audio.Media.IS_PENDING, 1)
+                put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/Luna Player/"); put(MediaStore.Audio.Media.IS_PENDING, 1)
             }
             val uri = context.contentResolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) ?: error("MEDIASTORE_INSERT_FAILED")
             published = uri
@@ -158,7 +158,7 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
             context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
             published = null // The completed library entry must survive later cleanup/notification failures.
             MusicDownloads.markDownloaded(context, info, uri.toString())
-            notify(context, id, info.optString("title"), tr("download_complete", "下载完成，已保存到 Music/Aura Player"), uri,
+            notify(context, id, info.optString("title"), tr("download_complete", "下载完成，已保存到 Music/Luna Player"), uri,
                 if (audio.codec == "flac") "audio/flac" else "audio/mpeg")
             source.delete(); MusicDownloads.remove(context, id)
             Result.success()
@@ -193,3 +193,4 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
         }
     }
 }
+

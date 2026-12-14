@@ -192,7 +192,6 @@ internal fun SongPlaylistPicker(
     onDismissFinished: () -> Unit,
     localOnly: Boolean = false,
 ) {
-    val revision = model.history.revision
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -247,10 +246,9 @@ internal fun SongPlaylistPicker(
             )
         }
         // 本地歌单对所有歌曲开放：波点、落雪的云端歌单接不了，这里是兜底，不需要先下载到本地。
-        val playlists = remember(revision) { model.history.playlists() }
+        val playlistRows = model.localPlaylistRows()
         SheetActionCard() {
-            for (playlist in playlists) {
-                val tracks = model.localPlaylistTracks(playlist.songKeys)
+            for ((playlist, tracks) in playlistRows) {
                 MochiSheetListRow(
                     title = playlist.name,
                     subtitle = "${tr("local_playlist", "本地歌单")} · ${tracks.size} ${tr("song_count", "首歌曲")}",

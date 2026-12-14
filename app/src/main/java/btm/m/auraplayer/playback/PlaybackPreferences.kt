@@ -50,6 +50,16 @@ class PlaybackPreferences(context: Context) {
         set(value) {
             prefs.edit().putString("cellular_quality", value?.level ?: CELLULAR_QUALITY_FOLLOW).apply()
         }
+    /** Wi-Fi 下优先请求的档位；null 表示跟随各平台默认音质。 */
+    var wifiQuality: StreamQuality?
+        get() {
+            val raw = prefs.getString("wifi_quality", CELLULAR_QUALITY_FOLLOW) ?: return null
+            if (raw == CELLULAR_QUALITY_FOLLOW) return null
+            return StreamQuality.entries.firstOrNull { it.level == raw }
+        }
+        set(value) {
+            prefs.edit().putString("wifi_quality", value?.level ?: CELLULAR_QUALITY_FOLLOW).apply()
+        }
     var wifiOnlyMotionCover: Boolean
         get() = prefs.getBoolean("wifi_only_motion_cover", true)
         set(value) { prefs.edit().putBoolean("wifi_only_motion_cover", value).apply() }
@@ -58,7 +68,7 @@ class PlaybackPreferences(context: Context) {
         set(value) { prefs.edit().putInt("audio_cache_max_mb", value.coerceIn(512, 8192)).apply() }
 
     fun effectiveQuality(requested: StreamQuality, metered: Boolean): StreamQuality {
-        if (!metered) return requested
+        if (!metered) return wifiQuality ?: requested
         val cap = cellularQuality ?: return requested
         return if (requested.ordinal <= cap.ordinal) requested else cap
     }

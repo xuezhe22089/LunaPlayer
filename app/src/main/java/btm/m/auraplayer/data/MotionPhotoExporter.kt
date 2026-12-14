@@ -39,7 +39,7 @@ internal enum class MotionPhotoVendorProtocol {
  * into MediaStore.
  */
 internal object MotionPhotoExporter {
-    private const val SAVE_DIR_NAME = "Aura Player"
+    private const val SAVE_DIR_NAME = "Luna Player"
     private const val XMP_APP1_HEADER = "http://ns.adobe.com/xap/1.0/\u0000"
     private const val OPLUS_USER_COMMENT = "oplus_8388608"
     private const val SAMSUNG_FIELD_NAME = "MotionPhoto_Data"
@@ -537,3 +537,4 @@ internal object MotionPhotoExporter {
     private fun sanitizeFilePart(name: String, fallback: String): String =
         name.trim().replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").trim('_').ifBlank { fallback }
 }
+

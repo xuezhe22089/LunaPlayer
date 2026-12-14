@@ -447,7 +447,7 @@ private fun OobeWelcomePage(next: () -> Unit) {
     OobeFrame(backgroundBackdrop = backdrop) {
         Spacer(Modifier.weight(.37f))
         Text(tr("oobe_welcome", "欢迎使用"), fontSize = 36.sp, fontWeight = FontWeight.Bold)
-        Text("Aura Player", color = brandAccent, fontSize = 39.sp, fontWeight = FontWeight.Bold)
+        Text("Luna Player", color = brandAccent, fontSize = 39.sp, fontWeight = FontWeight.Bold)
         Text(
             tr("oobe_intro", "一款开源的\n本地与云端一体化\n高解析度音乐播放器"),
             modifier = Modifier.padding(top = 25.dp),
@@ -1421,10 +1421,9 @@ private fun OobeCompletePage(
         ) { padding, _ ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 28.dp)) {
                 Spacer(Modifier.weight(.32f))
-                Text(tr("oobe_complete_title", "设置完成！"), fontSize = 36.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(54.dp))
-                Text(tr("oobe_welcome", "欢迎使用"), fontSize = 36.sp, fontWeight = FontWeight.Bold)
-                Text("Aura Player", color = brandAccent, fontSize = 39.sp, fontWeight = FontWeight.Bold)
+                Text(tr("oobe_complete_title", "设置完成，欢迎使用"), fontSize = 36.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(28.dp))
+                Text("Luna Player", color = brandAccent, fontSize = 39.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(.68f))
             }
         }
@@ -1484,3 +1483,4 @@ private fun OobeButton(
     surfaceColor = MiuixTheme.colorScheme.primary.copy(alpha = .92f),
     primaryContentColor = MiuixTheme.colorScheme.onPrimary,
 )
+

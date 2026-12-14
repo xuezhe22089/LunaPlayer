@@ -672,7 +672,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         val showSettingsAction = tab == 0 || BottomNavigationTab.HOME !in navigationTabs
                         val showSongsMenu = tab == BottomNavigationTab.LOCAL.ordinal
                         AppPage(
-                            title = if (immersiveHomeBanner) "" else if (tab == 0) "Aura Player"
+                            title = if (immersiveHomeBanner) "" else if (tab == 0) "Luna Player"
                                 else bottomNavigationTabLabel(BottomNavigationTab.entries[tab]),
                             navigationIcon = if (tab == 0 && settings.homeSidebar.enabled && settings.homeSidebar.showHeaderButton) {
                                 {
