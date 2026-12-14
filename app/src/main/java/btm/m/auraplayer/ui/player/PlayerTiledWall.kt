@@ -112,6 +112,7 @@ internal data class TiledWallMetrics(
     val includeVolumeInDock: Boolean,
     val focusYFraction: Float,
     val gridCols: Int,
+    val landscapeStacked: Boolean = false,
 )
 
 internal fun computeTiledWallMetrics(
@@ -137,10 +138,12 @@ internal fun computeTiledWallMetrics(
     val dockCompact: Boolean
     val includeVolumeInDock: Boolean
     val focusYFraction: Float
+    val landscapeStacked: Boolean
 
     if (!landscape) {
         dockCompact = availableHeight < 700.dp
         includeVolumeInDock = showVolume && availableHeight >= 580.dp
+        landscapeStacked = false
         tileSize = ((width - 28.dp) / 3.12f).coerceIn(106.dp, 158.dp)
         gap = 10.dp
         cornerRadius = (tileSize * 0.145f).coerceIn(16.dp, 24.dp)
@@ -151,6 +154,7 @@ internal fun computeTiledWallMetrics(
     } else {
         dockCompact = availableHeight < 430.dp
         includeVolumeInDock = false
+        landscapeStacked = false
         tileSize = ((height - 30.dp) / 2.65f).coerceIn(104.dp, 156.dp)
         gap = if (dockCompact) 9.dp else 11.dp
         cornerRadius = (tileSize * 0.145f).coerceIn(16.dp, 24.dp)
@@ -177,6 +181,7 @@ internal fun computeTiledWallMetrics(
         includeVolumeInDock = includeVolumeInDock,
         focusYFraction = focusYFraction,
         gridCols = gridCols,
+        landscapeStacked = landscapeStacked,
     )
 }
 
@@ -1206,7 +1211,8 @@ internal fun PlayerTiledStage(
                 params = params.copy(interactive = interactive && !isDragging),
                 isLandscape = true,
                 dockCompact = metrics.dockCompact,
-                includeVolume = false,
+                includeVolume = metrics.includeVolumeInDock,
+                landscapeStacked = metrics.landscapeStacked,
                 dockCornerRadius = metrics.dockCornerRadius,
                 showCardContainer = false,
                 modifier = Modifier

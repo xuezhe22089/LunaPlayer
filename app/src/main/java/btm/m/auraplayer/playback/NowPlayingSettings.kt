@@ -114,6 +114,7 @@ data class NowPlayingConfig(
     val tiledParallax: Boolean = false,
     val tiledParallaxSensitivity: Float = PARALLAX_SENSITIVITY_DEFAULT,
     val landscapeAutoCoverflow: Boolean = false,
+    val landscapeAutoLyrics: Boolean = true,
     val showVolume: Boolean = true,
     val openFromNotification: Boolean = true,
     val keepLyricsAwake: Boolean = false,
@@ -243,6 +244,7 @@ internal object NowPlayingCodec {
         put("tiledParallax", c.tiledParallax)
         put("tiledParallaxSensitivity", c.tiledParallaxSensitivity.toDouble())
         put("landscapeAutoCoverflow", c.landscapeAutoCoverflow)
+        put("landscapeAutoLyrics", c.landscapeAutoLyrics)
         put("mainLyricScalePercent", c.mainLyricScalePercent.toDouble())
         put("bgLyricScalePercent", c.bgLyricScalePercent.toDouble())
         put("statusBarHideMode", c.statusBarHideMode.name)
@@ -320,6 +322,12 @@ internal object NowPlayingCodec {
                 defaults.tiledParallaxSensitivity.toDouble(),
             ).toFloat().let(::clampParallaxSensitivity),
             landscapeAutoCoverflow = j.optBoolean("landscapeAutoCoverflow", defaults.landscapeAutoCoverflow),
+            // Falls back to the previous key name so an upgrade keeps the user's choice.
+            landscapeAutoLyrics = if (j.has("landscapeAutoLyrics")) {
+                j.optBoolean("landscapeAutoLyrics", defaults.landscapeAutoLyrics)
+            } else {
+                j.optBoolean("tabletDefaultLyrics", defaults.landscapeAutoLyrics)
+            },
             mainLyricScalePercent = j.optDouble(
                 "mainLyricScalePercent",
                 defaults.mainLyricScalePercent.toDouble(),

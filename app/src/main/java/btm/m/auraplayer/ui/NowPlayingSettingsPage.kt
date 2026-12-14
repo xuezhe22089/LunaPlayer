@@ -207,6 +207,11 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                     summary = tr("player_landscape_coverflow_summary", "横屏展开正在播放界面时自动切换为 3D Coverflow 视图"),
                     checked = state.landscapeAutoCoverflow,
                 ) { value -> store.update { it.copy(landscapeAutoCoverflow = value) } }
+                SwitchPreference(
+                    title = tr("player_landscape_auto_lyrics", "横屏自动展开歌词"),
+                    summary = tr("player_landscape_auto_lyrics_summary", "横屏打开正在播放界面时直接进入歌词视图，无需再点一下封面；开启时不进入 Coverflow"),
+                    checked = state.landscapeAutoLyrics,
+                ) { value -> store.update { it.copy(landscapeAutoLyrics = value) } }
                 SwitchPreference(tr("player_show_volume", "显示音量控件"), checked = state.showVolume) { value -> store.update { it.copy(showVolume = value) } }
                 GlassDropdownPreference(
                     title = tr("player_hide_status_bar", "隐藏状态栏"),

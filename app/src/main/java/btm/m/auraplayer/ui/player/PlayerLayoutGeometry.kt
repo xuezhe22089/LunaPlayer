@@ -108,7 +108,9 @@ internal fun computeLandscapePlayerGeometry(
     val safeRight = width - rightInset - edgeMargin
     val safeWidth = (safeRight - safeLeft).coerceAtLeast(220.dp)
     val paneGap = maxOf(22.dp, safeWidth * 0.045f)
-    val leftPaneWidth = ((safeWidth - paneGap) * 0.43f).coerceAtLeast(120.dp)
+    // Tablet two-pane follows 40:60 so the lyric stage gets the wider column; phones keep 43%.
+    val leftPaneRatio = if (tablet) 0.40f else 0.43f
+    val leftPaneWidth = ((safeWidth - paneGap) * leftPaneRatio).coerceAtLeast(120.dp)
     val rightPaneX = safeLeft + leftPaneWidth + paneGap
     val rightPaneWidth = (safeRight - rightPaneX).coerceAtLeast(180.dp)
     val usableTop = topInset + 24.dp

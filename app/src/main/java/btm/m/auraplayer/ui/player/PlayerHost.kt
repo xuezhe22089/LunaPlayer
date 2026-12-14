@@ -160,6 +160,22 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
     val expansion = remember { Animatable(if (open) 1f else 0f) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
+    val layoutInfo = LocalAuraLayout.current
+    val landscapeLayout = isLandscapePlayerLayout(
+        layoutInfo.width.dp,
+        layoutInfo.height.dp,
+    )
+    // Landscape (phone or tablet) opens straight into the lyrics view, the same
+    // state as tapping the cover. Only applied the first time the player is opened,
+    // so a manual close still sticks.
+    var landscapeLyricsApplied by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(open, landscapeLayout) {
+        if (open && landscapeLayout && !landscapeLyricsApplied && appearance.landscapeAutoLyrics) {
+            landscapeLyricsApplied = true
+            lyricsOpen = true
+            queueOpen = false
+        }
+    }
     val compactOpen = lyricsOpen || queueOpen
     val lyricProgress = remember { Animatable(if (compactOpen) 1f else 0f) }
     val queueBlend = remember { Animatable(if (queueOpen) 1f else 0f) }
@@ -1032,14 +1048,17 @@ private fun rememberFullPlayerMetrics(
 ): FullPlayerMetrics {
     val fullscreen = appearance.theme == PlayerTheme.FULLSCREEN
     val landscape = isLandscapePlayerLayout(w, h)
-    val activeCoverTheme = resolveActiveCoverTheme(appearance.coverTheme, landscape, appearance.landscapeAutoCoverflow)
+    val tablet = LocalAuraLayout.current.tablet
+    // With "landscape auto lyrics" on, landscape always lands on the lyrics view,
+    // so the carousel stage is skipped on both phone and tablet.
+    val coverflowAllowed = landscape && !appearance.landscapeAutoLyrics
+    val activeCoverTheme = resolveActiveCoverTheme(appearance.coverTheme, coverflowAllowed, appearance.landscapeAutoCoverflow)
     val coverflowActive = activeCoverTheme != CoverTheme.SQUARE
     val squareCardFullscreen = fullscreen && !coverflowActive
     val usesStageDock = coverflowActive && landscape
     val compactWindow = isCompactPlayerWindow(w, h, isMultiWindow)
     val compactScale = if (compactWindow) (h.value / 640f).coerceIn(0.78f, 1.0f) else 1f
     val (portraitColX, portraitColW) = portraitControlColumnRange(w, w * (if (compactWindow) .055f else .058f * PlayerPaddingScale))
-    val tablet = LocalAuraLayout.current.tablet
     val tabletMetadataHeight = with(density) { maxOf(48.dp, 56.sp.toDp() * .86f) }
     val tabletProgressFooterHeight = with(density) { maxOf(24.dp, 16.sp.toDp() + 4.dp) }
     val landscapeGeom = remember(
@@ -2016,6 +2035,8 @@ private fun FullPlayerChromeAndLyricsLayer(
         }
         val effectiveLyricScale = model.lyricSize.scale * when {
             landscapeGeom != null && landscapeGeom.rightPaneWidth < 360.dp -> (landscapeGeom.rightPaneWidth.value / 370f).coerceIn(0.76f, 1f)
+            // Wide tablet panes get proportionally larger lyrics so the stage does not look like a blown-up phone.
+            landscapeGeom != null && landscapeGeom.rightPaneWidth > 480.dp -> (landscapeGeom.rightPaneWidth.value / 480f).coerceIn(1f, 1.6f)
             !m.landscape && m.w < 330.dp -> (m.w.value / 345f).coerceIn(0.76f, 1f)
             else -> 1f
         }
@@ -2160,6 +2181,7 @@ private fun FullPlayerMetadataAndActionsLayer(
     val dockHorizontalMargin = m.coverflowMetrics?.dockHorizontalMargin ?: m.tiledWallMetrics?.dockHorizontalMargin ?: 0.dp
     val dockBottomPadding = m.coverflowMetrics?.dockBottomPadding ?: m.tiledWallMetrics?.dockBottomPadding ?: 0.dp
     val dockIncludeVolume = m.coverflowMetrics?.includeVolumeInDock ?: m.tiledWallMetrics?.includeVolumeInDock ?: false
+    val dockStacked = m.coverflowMetrics?.landscapeStacked ?: m.tiledWallMetrics?.landscapeStacked ?: false
     val dockMetaX = if (coverThemeDockLayout != null) {
         m.effectiveLeftInset + dockHorizontalMargin + coverThemeDockLayout.horizontalPad
     } else {
@@ -2169,8 +2191,19 @@ private fun FullPlayerMetadataAndActionsLayer(
     val dockMetaY = if (coverThemeDockLayout != null) {
         val dockBottom = m.h - m.effectiveBottomInset - dockBottomPadding
         if (landscapeGeom != null) {
-            val row2H = maxOf(dockMetaH, coverThemeDockLayout.transportHeight)
-            dockBottom - coverThemeDockLayout.verticalPad - row2H + (row2H - dockMetaH) / 2f
+            if (dockStacked) {
+                val volumeHAndGap = if (dockIncludeVolume) coverThemeDockLayout.itemGap + coverThemeDockLayout.volumeHeight else 0.dp
+                dockBottom -
+                    coverThemeDockLayout.verticalPad -
+                    volumeHAndGap -
+                    coverThemeDockLayout.actionHeight -
+                    coverThemeDockLayout.itemGap * 2 -
+                    coverThemeDockLayout.transportHeight +
+                    (coverThemeDockLayout.transportHeight - dockMetaH) / 2f
+            } else {
+                val row2H = maxOf(dockMetaH, coverThemeDockLayout.transportHeight)
+                dockBottom - coverThemeDockLayout.verticalPad - row2H + (row2H - dockMetaH) / 2f
+            }
         } else {
             val progressH = coverThemeDockLayout.sliderHeight + maxOf(coverThemeDockLayout.footerHeight, 24.dp)
             val volumeHAndGap = if (dockIncludeVolume) coverThemeDockLayout.itemGap + coverThemeDockLayout.volumeHeight else 0.dp
@@ -2192,7 +2225,11 @@ private fun FullPlayerMetadataAndActionsLayer(
         val dockInnerW = (m.w - m.effectiveLeftInset - m.effectiveRightInset - dockHorizontalMargin * 2 - coverThemeDockLayout.horizontalPad * 2)
             .coerceAtLeast(24.dp)
         if (landscapeGeom != null) {
-            (dockInnerW - coverThemeDockLayout.transportWidth - coverThemeDockLayout.landscapeMetaRowGap).coerceAtLeast(24.dp)
+            if (dockStacked) {
+                (dockInnerW * 0.32f).coerceAtLeast(24.dp)
+            } else {
+                (dockInnerW - coverThemeDockLayout.transportWidth - coverThemeDockLayout.landscapeMetaRowGap).coerceAtLeast(24.dp)
+            }
         } else {
             dockInnerW
         }

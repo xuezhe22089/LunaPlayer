@@ -44,7 +44,7 @@ android {
         applicationId = "btm.m.auraplayer.luna"
         minSdk = 33
         targetSdk = 37
-        versionCode = 26121402
+        versionCode = 26121403
         versionName = "1.0.2-luna-selfuse"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk {

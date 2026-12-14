@@ -109,6 +109,7 @@ internal data class CoverflowMetrics(
     val carouselTopPadding: Dp,
     val dockCompact: Boolean,
     val includeVolumeInDock: Boolean,
+    val landscapeStacked: Boolean = false,
 )
 
 internal fun computeCoverflowMetrics(
@@ -157,7 +158,19 @@ internal fun computeCoverflowMetrics(
 
     val dockCompact = availableHeight < 430.dp
     val dockBottomPadding = if (dockCompact) 10.dp else 18.dp
-    val dockReserve = (if (dockCompact) 110.dp else 136.dp) + dockBottomPadding
+    val includeVolumeInDock = showVolume && availableHeight >= 360.dp
+    val dockStacked = availableWidth < 860.dp || includeVolumeInDock
+    val dockBaseReserve = when {
+        dockStacked -> if (dockCompact) 158.dp else 178.dp
+        dockCompact -> 110.dp
+        else -> 136.dp
+    }
+    val dockVolumeReserve = if (includeVolumeInDock) {
+        if (dockCompact) 34.dp else 38.dp
+    } else {
+        0.dp
+    }
+    val dockReserve = dockBaseReserve + dockVolumeReserve + dockBottomPadding
     val topHeaderReserve = if (dockCompact) 36.dp else 52.dp
     val carouselBudget = (availableHeight - topHeaderReserve - dockReserve).coerceAtLeast(136.dp)
     val reflectionRatio = if (dockCompact) 0.18f else 0.24f
@@ -182,7 +195,8 @@ internal fun computeCoverflowMetrics(
         dockCornerRadius = dockCornerRadius,
         carouselTopPadding = carouselTopPadding,
         dockCompact = dockCompact,
-        includeVolumeInDock = false,
+        includeVolumeInDock = includeVolumeInDock,
+        landscapeStacked = dockStacked,
     )
 }
 
@@ -676,6 +690,7 @@ internal data class CoverThemeDockLayout(
     val artistSizeSp: Float,
     val landscapeMetaRowGap: Dp,
     val landscapeRow2TopPad: Dp,
+    val actionRowWidth: Dp,
 )
 
 internal fun resolveCoverThemeDockLayout(
@@ -729,6 +744,7 @@ internal fun resolveCoverThemeDockLayout(
             artistSizeSp = if (dockCompact) 13.5f else 14.5f,
             landscapeMetaRowGap = 12.dp,
             landscapeRow2TopPad = 0.dp,
+            actionRowWidth = actionH * 4 + 6.dp,
         )
     }
 
@@ -771,6 +787,7 @@ internal fun resolveCoverThemeDockLayout(
         artistSizeSp = if (dockCompact) 12f else 13.5f,
         landscapeMetaRowGap = 12.dp,
         landscapeRow2TopPad = if (dockCompact) 4.dp else 8.dp,
+        actionRowWidth = bottomTouch * 4 + (if (dockCompact) 2.dp else 4.dp) * 3,
     )
 }
 
@@ -820,6 +837,7 @@ internal fun PlayerCoverThemeControlDock(
     isLandscape: Boolean,
     dockCompact: Boolean,
     includeVolume: Boolean,
+    landscapeStacked: Boolean = false,
     dockCornerRadius: Dp,
     showCardContainer: Boolean = true,
     modifier: Modifier = Modifier,
@@ -952,6 +970,114 @@ internal fun PlayerCoverThemeControlDock(
     }
 
     val actionGap = if (dockCompact) 2.dp else 4.dp
+
+    if (landscapeStacked) {
+        Column(
+            modifier = modifier
+                .then(dockMaterial)
+                .padding(horizontal = layout.horizontalPad, vertical = layout.verticalPad),
+        ) {
+            PlayerProgressSection(
+                model = model,
+                song = song,
+                appearance = appearance,
+                coverPalette = coverPalette,
+                expressive = expressive,
+                oneUi = oneUi,
+                backdrop = backdrop,
+                active = active && interactive,
+                queueOpen = queueOpen,
+                controlsVisibility = 1f,
+                sliderHeight = layout.sliderHeight,
+                footerHeight = layout.footerHeight,
+                horizontalInset = 0.dp,
+                onQualityMenuExpanded = onQualityMenuExpanded,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = layout.landscapeRow2TopPad)
+                    .height(layout.transportHeight),
+            ) {
+                PlayerTrackMetadataBlock(
+                    song = song,
+                    mixVisual = mixVisual,
+                    activeInk = activeInk,
+                    secondaryInk = secondaryInk,
+                    titleSizeSp = layout.titleSizeSp,
+                    artistSizeSp = layout.artistSizeSp,
+                    interactive = interactive,
+                    onClick = onLyrics,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(0.32f)
+                        .padding(end = if (params.reserveSpatialCubeSlot) CoverThemeSpatialCubeReserve else 0.dp)
+                        .graphicsLayer { alpha = params.heroContentAlpha.value },
+                )
+                Box(
+                    modifier = Modifier.align(Alignment.Center),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlayerTransportRow(
+                        model = model,
+                        expressive = expressive,
+                        oneUi = oneUi,
+                        activeInk = activeInk,
+                        scale = layout.transportScale,
+                        spacing = layout.transportSpacing,
+                        horizontalArrangement = Arrangement.spacedBy(
+                            layout.transportSpacing,
+                            Alignment.CenterHorizontally,
+                        ),
+                    )
+                }
+            }
+            PlayerActionRow(
+                model = model,
+                song = song,
+                lyricsOpen = lyricsOpen,
+                queueOpen = queueOpen,
+                expressive = expressive,
+                oneUi = oneUi,
+                activeInk = activeInk,
+                bottomTouch = layout.bottomTouch,
+                bottomIcon = layout.bottomIcon,
+                horizontalArrangement = Arrangement.spacedBy(
+                    if (dockCompact) 26.dp else 36.dp,
+                    Alignment.CenterHorizontally,
+                ),
+                onLyrics = onLyrics,
+                onQueue = onQueue,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = layout.itemGap)
+                    .height(layout.actionHeight),
+            )
+            if (includeVolume) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = layout.itemGap)
+                        .height(layout.volumeHeight),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.72f)
+                            .height(layout.volumeHeight),
+                    ) {
+                        PlayerVolumeSection(
+                            expressive = expressive,
+                            oneUi = oneUi,
+                            height = layout.volumeHeight,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Column(
         modifier = modifier
@@ -1474,7 +1600,8 @@ internal fun PlayerCoverflowStage(
                 params = params,
                 isLandscape = true,
                 dockCompact = metrics.dockCompact,
-                includeVolume = false,
+                includeVolume = metrics.includeVolumeInDock,
+                landscapeStacked = metrics.landscapeStacked,
                 dockCornerRadius = metrics.dockCornerRadius,
                 showCardContainer = false,
                 modifier = Modifier
