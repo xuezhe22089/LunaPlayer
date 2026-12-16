@@ -1,11 +1,9 @@
 name: Aura Player - Android Release
 
+# 本仓库是 Aura Player 的修改版，发版由维护者本地签名构建后用 GitHub Release 上传，
+# 不依赖上游的 SIGNING_KEY_BASE64 等 secrets，因此这里只保留手动触发；
+# 需要恢复「打 tag 自动出包」时，把下面的 push 触发段还原并配置好对应 secrets 即可。
 'on':
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:
