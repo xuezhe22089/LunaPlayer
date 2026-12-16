@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="Aura Player 图标" width="128">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="Luna Player 图标" width="128">
 </p>
 
-<h1 align="center"><strong>Aura Player</strong></h1>
+<h1 align="center"><strong>Luna Player</strong></h1>
 
-<p align="center">支持离线播放、网易云音乐和 QQ 音乐的开源 Android 播放器。</p>
+<p align="center">基于 <a href="https://github.com/ColdP/AuraPlayer">Aura Player</a> 的修改版，支持离线播放、网易云音乐和 QQ 音乐的开源 Android 播放器。</p>
 
 <p align="center">
   <strong>简体中文</strong> |
@@ -13,19 +13,21 @@
 </p>
 
 <p align="center">
-  <a href="https://coldp.github.io/Aura.Player/">官方网站</a> |
-  <a href="https://github.com/ColdP/AuraPlayer/releases">发布版本</a> |
-  <a href="https://t.me/AuraPlayer39">Telegram 群组</a> |
-  <a href="https://qm.qq.com/q/swThZQLJi8">QQ 群：2157080278</a>
+  <a href="../../releases">发布版本</a> |
+  <a href="../../issues">问题反馈</a> |
+  <a href="MODIFICATIONS.md">相对上游的改动</a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/github/v/release/ColdP/AuraPlayer?style=flat-square" alt="发布版本">
   <img src="https://img.shields.io/badge/Platform-Android-green?style=flat-square&logo=android" alt="平台">
   <img src="https://img.shields.io/badge/minSdk-33-blue?style=flat-square" alt="最低 SDK">
   <img src="https://img.shields.io/badge/targetSdk-37-blue?style=flat-square" alt="目标 SDK">
   <img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-yellow?style=flat-square" alt="许可证">
 </p>
+
+> **本仓库是 [ColdP/AuraPlayer](https://github.com/ColdP/AuraPlayer) 的第三方修改版，非官方发行版。**
+> 原作版权归 ColdP 及 Aura Player 贡献者所有，按 AGPL-3.0-or-later 授权；本仓库的修改部分版权归 Luna Player 维护者所有，同样按 AGPL-3.0-or-later 授权。
+> 应用名、图标与包名（`btm.m.auraplayer.luna`）均与上游不同，可与 Aura Player 共存安装。改动清单见 [MODIFICATIONS.md](MODIFICATIONS.md)。
 
 ## 项目简介
 
@@ -158,6 +160,7 @@ Aura-Player/
 |-- CONTRIBUTING_zh.md       中文贡献指南
 |-- CONTRIBUTING.md          英文贡献指南
 |-- CONTRIBUTING_ja.md       日文贡献指南
+|-- MODIFICATIONS.md         相对上游 Aura Player 的改动清单
 |-- NOTICE.md                上游来源与许可说明
 `-- LICENSE
 ```
@@ -168,7 +171,7 @@ Aura-Player/
 
 ## 许可证与致谢
 
-本项目按 GNU AGPL-3.0-or-later 分发，移植模块与第三方依赖保留各自的许可。应用内可在「设置 → 关于 → 开源代码声明」查看第三方归属。[项目许可证](LICENSE) · [仓库 NOTICE](NOTICE.md) · [应用内声明](app/src/main/assets/NOTICE)
+本项目按 GNU AGPL-3.0-or-later 分发，改编自 [ColdP/AuraPlayer](https://github.com/ColdP/AuraPlayer)，原作版权声明、`NOTICE.md` 与应用内 `assets/NOTICE` 均原样保留；移植模块与第三方依赖保留各自的许可。应用内可在「设置 → 关于 → 开源代码声明」查看第三方归属。[项目许可证](LICENSE) · [仓库 NOTICE](NOTICE.md) · [应用内声明](app/src/main/assets/NOTICE) · [改动清单](MODIFICATIONS.md)
 
 - Liquid Glass 27 使用 Mochi Compose 0.3.0（Apache-2.0）。[Mochi Compose](https://github.com/feice11/mochi-compose/tree/v0.3.0)
 - 柔光玻璃使用 SoftGlass 0.1.7（Apache-2.0）。[SoftGlass](https://github.com/HaoZai000/SoftGlass/tree/0.1.7)
@@ -180,13 +183,3 @@ Aura-Player/
 - 歌词与 Apple Music 动态封面来源：[HyperMusicCover](https://github.com/zyl6932/HyperMusicCover)（AGPL-3.0）、[HyperLyrics Enhanced](https://github.com/juren233/HyperLyrics-Enhanced)（GPL-3.0 / Apache-2.0）与 [Accompanist Lyrics Core](https://github.com/6xingyv/Accompanist-Lyrics)（Apache-2.0）。
 - 端侧 AI 可选运行库与模型来源：[ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT，按需下载）、Qualcomm AI Engine Direct (QNN) 2.51.0 加速运行库（可选按需下载，仅限高通许可）、[Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) / [Depth Anything 3](https://github.com/ByteDance-Seed/depth-anything-3)（Apache-2.0）、[MiDaS](https://github.com/isl-org/MiDaS)（MIT）、[U2Net / DIS (rembg)](https://github.com/danielgatis/rembg)（MIT / Apache-2.0）、[BiRefNet](https://github.com/ZhengPeng7/BiRefNet)（MIT）、[Demucs v4 (HTDemucs)](https://github.com/facebookresearch/demucs)（MIT）及 [UVR / MDX-Net](https://github.com/Anjok07/ultimatevocalremovergui) / [KUIELab](https://github.com/kuielab/sdx23)（MIT）。
 - 其他核心依赖：[Media3](https://developer.android.com/media/media3)、[Coil](https://github.com/coil-kt/coil)、[OkHttp](https://github.com/square/okhttp)、[jaudiotagger](https://github.com/Adonai/jaudiotagger-android)（LGPL-2.1）、[MaterialKolor](https://github.com/jordond/MaterialKolor)（MIT）、[ZXing](https://github.com/zxing/zxing)（Apache-2.0）、[Shizuku](https://github.com/RikkaApps/Shizuku)（Apache-2.0）、[decent-player](https://github.com/Ma145/decent-player)（MIT，USB 独占音频驱动与 Media3 管线适配）、[NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced)（MIT）及 [jsososo/QQMusicApi](https://github.com/jsososo/QQMusicApi)（GPL-3.0）。
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=ColdP%2FAuraPlayer&type=date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=ColdP/AuraPlayer&type=date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=ColdP/AuraPlayer&type=date" />
-    <img alt="Star History 图表" src="https://api.star-history.com/chart?repos=ColdP/AuraPlayer&type=date" />
-  </picture>
-</a>

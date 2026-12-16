@@ -18,3 +18,7 @@ server/*.log
 *.jks
 *.keystore
 *.hprof
+*.apk
+*.aab
+*.idsig
+/dist/
