@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.DeviceProfile
 import top.yukonga.miuix.kmp.basic.*
@@ -135,7 +136,8 @@ private fun AboutAdvancedMaterialHeader(onLogoClick: () -> Unit, onVersionClick:
         val headerHeight = (logoSize + textHeight + 90.dp).coerceAtLeast(250.dp)
         AndroidView(factory = { HyperCeilerBrandView(it) }, update = { view ->
             view.configure(with(density) { logoSize.roundToPx() }, with(density) { textWidth.roundToPx() },
-                "基于1.0.2的波点音乐适配版", versionColor, dark, onLogoClick, onVersionClick)
+                "波点音乐适配版 ${BuildConfig.VERSION_CODE}",
+                versionColor, dark, onLogoClick, onVersionClick)
         }, modifier = Modifier.fillMaxWidth().height(headerHeight))
     }
 }

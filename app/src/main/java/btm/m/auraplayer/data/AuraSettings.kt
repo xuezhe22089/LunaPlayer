@@ -442,12 +442,6 @@ data class Appearance(
     val neteaseShowCloudUpload: Boolean = false,
     val qqShowVipBadge: Boolean = false,
     val cloudShowVipLevel: Boolean = false,
-    /** 车载蓝牙歌词：把 MediaMetadata.title 换成当前歌词行。 */
-    val bluetoothLyricEnabled: Boolean = true,
-    /** 状态栏歌词胶囊：仅 Android 16+ 生效。 */
-    val statusBarCapsuleEnabled: Boolean = true,
-    /** 胶囊与播放通知合并：只保留一条通知，默认开启。 */
-    val statusBarCapsuleMerged: Boolean = true,
     val localAvatarPath: String = "",
     val localUserName: String = "",
     val localHomeSignature: String = "",
@@ -572,15 +566,6 @@ class AuraSettings(context: Context) {
     var previewColor by mutableStateOf<Int?>(null)
     private val prefs = context.getSharedPreferences("aura.settings", Context.MODE_PRIVATE)
     init {
-        // 首次升级到自动歌词显示方案时，默认落到「合并显示」。
-        if (!prefs.getBoolean("lyricsDisplayPresetV1", false)) {
-            prefs.edit()
-                .putBoolean("bluetoothLyricEnabled", true)
-                .putBoolean("statusBarCapsuleEnabled", true)
-                .putBoolean("statusBarCapsuleMerged", true)
-                .putBoolean("lyricsDisplayPresetV1", true)
-                .apply()
-        }
         // 旧版本默认关闭「保留搜索界面」，导致从搜索结果进专辑后返回落在首页；升级时一次性打开。
         if (!prefs.getBoolean("searchRestoreOnBackV1", false)) {
             val current = decodeSearchSettingsConfig(prefs.getString("searchSettingsConfig", null))
@@ -673,9 +658,6 @@ class AuraSettings(context: Context) {
                 prefs.getBoolean("neteaseShowCloudUpload", false),
             qqShowVipBadge = prefs.getBoolean("qqShowVipBadge", false),
             cloudShowVipLevel = prefs.getBoolean("cloudShowVipLevel", false),
-            bluetoothLyricEnabled = prefs.getBoolean("bluetoothLyricEnabled", true),
-            statusBarCapsuleEnabled = prefs.getBoolean("statusBarCapsuleEnabled", true),
-            statusBarCapsuleMerged = prefs.getBoolean("statusBarCapsuleMerged", true),
             localAvatarPath = prefs.getString("localAvatarPath", "").orEmpty(),
             localUserName = prefs.getString("localUserName", "").orEmpty(),
             localHomeSignature = prefs.getString("localHomeSignature", "").orEmpty(),
@@ -769,9 +751,6 @@ class AuraSettings(context: Context) {
             .putBoolean("neteaseShowCloudUpload", v.neteaseShowCloudUpload)
             .putBoolean("qqShowVipBadge", v.qqShowVipBadge)
             .putBoolean("cloudShowVipLevel", v.cloudShowVipLevel)
-            .putBoolean("bluetoothLyricEnabled", v.bluetoothLyricEnabled)
-            .putBoolean("statusBarCapsuleEnabled", v.statusBarCapsuleEnabled)
-            .putBoolean("statusBarCapsuleMerged", v.statusBarCapsuleMerged)
             .putString("localAvatarPath", v.localAvatarPath)
             .putString("localUserName", v.localUserName)
             .putString("localHomeSignature", v.localHomeSignature)
@@ -1110,12 +1089,25 @@ class LibraryHistory(context: Context) {
         val array = JSONArray(prefs.getString("playlists", "[]"))
         List(array.length()) { i -> array.getJSONObject(i).let { o ->
             val ids = o.getJSONArray("songs")
-            LocalPlaylist(o.getString("id"), o.getString("name"), List(ids.length()) { ids.getString(it) })
+            LocalPlaylist(
+                o.getString("id"),
+                o.getString("name"),
+                List(ids.length()) { ids.getString(it) },
+                o.optString("artwork", ""),
+            )
         } }
     }.getOrDefault(emptyList())
     fun savePlaylists(playlists: List<LocalPlaylist>) {
         val data = JSONArray()
-        playlists.forEach { data.put(JSONObject().put("id", it.id).put("name", it.name).put("songs", JSONArray(it.songKeys))) }
+        playlists.forEach {
+            data.put(
+                JSONObject()
+                    .put("id", it.id)
+                    .put("name", it.name)
+                    .put("songs", JSONArray(it.songKeys))
+                    .put("artwork", it.artwork),
+            )
+        }
         prefs.edit().putString("playlists", data.toString()).apply()
         revision++
     }

@@ -30,7 +30,13 @@ data class Song(
 ) { val key: String get() = when { !cloud -> "local:$uri"; provider.isEmpty() -> "cloud:$id"; else -> "cloud:$provider:$id" } }
 
 data class MusicCollection(val key: String, val title: String, val subtitle: String, val songs: List<Song>, val artwork: String = "")
-data class LocalPlaylist(val id: String, val name: String, val songKeys: List<String>)
+data class LocalPlaylist(
+    val id: String,
+    val name: String,
+    val songKeys: List<String>,
+    /** 自定义封面，存的是私有目录里的文件路径；为空时回退到歌单第一首的封面。 */
+    val artwork: String = "",
+)
 data class MusicDirectory(val title: String, val collections: List<MusicCollection>, val artists: Boolean = false)
 
 data class CloudPlaylist(val id: Long, val name: String, val count: Int, val artwork: String, val specialType: Int = 0, val creatorId: Long = 0, val provider: String = "", val sourceType: Int = 0)

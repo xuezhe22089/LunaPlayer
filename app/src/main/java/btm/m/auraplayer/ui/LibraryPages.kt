@@ -1669,6 +1669,10 @@ internal fun CollectionPage(
         val start = System.currentTimeMillis()
         try {
             when {
+                // 波点 AI 歌单是一次性快照，没有可续拉的后端，不能走通用云端刷新。
+                collection.key.startsWith("cloud:bodian:featured:") -> {
+                    collection.key.substringAfterLast(':').toIntOrNull()?.let { model.refreshBodianFeatured(it) }
+                }
                 cloud != null -> {
                     model.refreshCloudSongs()
                     snapshotFlow { model.cloudCollection?.loading == true }.first { !it }
@@ -2142,7 +2146,11 @@ fun LocalPlaylistsPage(model: AuraViewModel, padding: PaddingValues) {
                 SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
                     Row(Modifier.fillMaxWidth().clickable { model.openCollection(MusicCollection("playlist:${playlist.id}", playlist.name, "", tracks)) }
                         .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Artwork(tracks.firstOrNull()?.artwork.orEmpty(), Modifier.size(50.dp), cornerRadius = ListArtworkCornerRadius)
+                        Artwork(
+                            playlist.artwork.ifBlank { tracks.firstOrNull()?.artwork.orEmpty() },
+                            Modifier.size(50.dp),
+                            cornerRadius = ListArtworkCornerRadius,
+                        )
                         Column(Modifier.weight(1f).padding(start = 14.dp)) {
                             Text(playlist.name, fontWeight = FontWeight.SemiBold)
                             Text("${tracks.size} ${tr("song_count", "首歌曲")}", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)

@@ -1311,6 +1311,20 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
     val isOwnedCloudPlaylist = playlistPage && model.isOwnedNeteasePlaylist(playlistCloud)
     val isBodianPlaylistPage = playlistPage && playlistCloud?.playlist?.provider == PROVIDER_BODIAN
     val isDailyCollection = effectiveCollection?.key == "cloud:daily"
+    // 本地歌单的名称与封面以存储为准，改名或换封面后当前页面立刻跟随，不必退出重进。
+    val playlistCollection = if (localPlaylist != null && effectiveCollection != null) {
+        effectiveCollection.copy(title = localPlaylist.name, artwork = localPlaylist.artwork)
+    } else {
+        effectiveCollection
+    }
+    var playlistRenameOpen by remember { mutableStateOf(false) }
+    var playlistRenameText by remember { mutableStateOf("") }
+    var playlistDeleteConfirm by remember { mutableStateOf(false) }
+    var playlistCoverSheet by remember { mutableStateOf(false) }
+    var playlistCoverPickPending by remember { mutableStateOf(false) }
+    val selectPlaylistCover = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        localPlaylist?.let { playlist -> model.setLocalPlaylistArtwork(playlist.id, uri) }
+    }
     val playlistVisibleByKey = remember(model.songs) { model.songs.associateBy { it.key } }
     val playlistRawTracks = remember(
         playlistPage,
@@ -1415,10 +1429,15 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                     isLocalUserPlaylist = isLocalUserPlaylist,
                     cloud = playlistCloud,
                     isDailyCollection = isDailyCollection,
-                    tracks = playlistDisplayedTracks,
                     sortOrder = playlistSortOrder,
                     companion = cloudUploadAction,
                     onAddSongs = { playlistAddSongs = true },
+                    onRename = {
+                        playlistRenameText = localPlaylist?.name.orEmpty()
+                        playlistRenameOpen = true
+                    },
+                    onChangeCover = { playlistCoverSheet = true },
+                    onDeletePlaylist = { playlistDeleteConfirm = true },
                     onEnterMultiSelect = {
                         playlistSelectionMode = true
                         playlistSelectedKeys = emptySet()
@@ -1564,6 +1583,63 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         overlay = {
             if (playlistPage && effectiveCollection != null) {
                 val backdrop = LocalDialogBackdrop.current
+                // 本地歌单改名：只改显示名，歌单 id 与歌曲列表不动。
+                AuraInputSheet(
+                    show = playlistRenameOpen && localPlaylist != null,
+                    title = tr("rename_playlist", "编辑名称"),
+                    onDismissRequest = { playlistRenameOpen = false },
+                    onConfirm = {
+                        localPlaylist?.let { model.renameLocalPlaylist(it.id, playlistRenameText) }
+                        playlistRenameOpen = false
+                    },
+                    confirmEnabled = playlistRenameText.isNotBlank(),
+                    confirmLabel = tr("save", "保存"),
+                ) {
+                    MochiFormField(
+                        playlistRenameText,
+                        { playlistRenameText = it },
+                        label = tr("playlist_name", "歌单名称"),
+                        singleLine = true,
+                    )
+                }
+                // 换封面先选来源：直接跳相册会让已经设过封面的歌单无法退回默认封面。
+                AuraActionSheet(
+                    show = playlistCoverSheet && localPlaylist != null,
+                    onDismissRequest = { playlistCoverSheet = false },
+                    onDismissFinished = {
+                        if (playlistCoverPickPending) {
+                            playlistCoverPickPending = false
+                            selectPlaylistCover.launch("image/*")
+                        }
+                    },
+                    title = tr("change_playlist_cover", "更换封面"),
+                ) {
+                    Preference(tr("choose_from_album", "从相册选择")) {
+                        playlistCoverPickPending = true
+                        playlistCoverSheet = false
+                    }
+                    Preference(
+                        title = tr("restore_default_cover", "恢复默认封面"),
+                        summary = tr("restore_default_cover_summary", "改回自动使用歌单第一首歌曲的封面"),
+                        enabled = localPlaylist?.artwork?.isNotBlank() == true,
+                    ) {
+                        localPlaylist?.let { model.clearLocalPlaylistArtwork(it.id) }
+                        playlistCoverSheet = false
+                    }
+                }
+                AuraConfirmationDialog(
+                    show = playlistDeleteConfirm && localPlaylist != null,
+                    title = tr("delete_playlist", "删除歌单？"),
+                    summary = tr("delete_playlist_summary", "只会删除歌单，不会删除音乐文件"),
+                    confirmLabel = tr("delete", "删除"),
+                    destructive = true,
+                    onDismissRequest = { playlistDeleteConfirm = false },
+                    onConfirm = {
+                        localPlaylist?.let { model.deleteLocalPlaylist(it.id) }
+                        playlistDeleteConfirm = false
+                        back()
+                    },
+                )
                 BatchDeleteConfirmDialog(
                     show = playlistConfirmDelete && selectedPlaylistSongs.isNotEmpty(),
                     title = tr("batch_remove_from_playlist_title", "从歌单移除选中的 %d 首歌曲？").format(selectedPlaylistSongs.size),
@@ -1779,7 +1855,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 else CollectionPage(
                     model = model,
                     padding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
-                    collection = effectiveCollection,
+                    collection = playlistCollection ?: effectiveCollection,
                     cloud = destination.cloud,
                     searchQuery = playlistSearchQuery,
                     searchExpanded = playlistSearchExpanded,

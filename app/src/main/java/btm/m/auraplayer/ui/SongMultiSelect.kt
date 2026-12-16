@@ -71,6 +71,8 @@ import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.ConvertFile
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Edit
+import top.yukonga.miuix.kmp.icon.symbol.Image as ImageSymbol
 import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.SelectAll
@@ -756,36 +758,40 @@ internal fun PlaylistToolbarMenu(
     isLocalUserPlaylist: Boolean,
     cloud: CloudPlaylistContent?,
     isDailyCollection: Boolean,
-    tracks: List<Song>,
     sortOrder: SongSort,
     companion: ToolbarAction?,
     onAddSongs: () -> Unit,
+    onRename: () -> Unit,
+    onChangeCover: () -> Unit,
+    onDeletePlaylist: () -> Unit,
     onEnterMultiSelect: () -> Unit,
     onSelectSort: (SongSort) -> Unit,
 ) {
-    val firstAction = if (isLocalUserPlaylist) {
-        ToolbarMenuItem(tr("add_songs", "添加歌曲"), MiuixIcons.Symbol.Add.toImageVector(), onClick = onAddSongs)
-    } else {
-        ToolbarMenuItem(tr("refresh", "刷新"), MiuixIcons.Symbol.Refresh.toImageVector()) {
-            when {
-                cloud != null -> if (!cloud.loading) model.refreshCloudSongs()
-                isDailyCollection -> model.refreshCloudDailyCollection()
-                else -> model.refreshLibrary()
-            }
-        }
-    }
     SongSortToolbarMenu(
         actions = buildList {
-            add(firstAction)
+            if (isLocalUserPlaylist) {
+                add(ToolbarMenuItem(tr("add_songs", "添加歌曲"), MiuixIcons.Symbol.Add.toImageVector(), onClick = onAddSongs))
+                add(ToolbarMenuItem(tr("rename_playlist", "编辑名称"), MiuixIcons.Symbol.Edit.toImageVector(), onClick = onRename))
+                add(ToolbarMenuItem(tr("change_playlist_cover", "更换封面"), MiuixIcons.Symbol.ImageSymbol.toImageVector(), onClick = onChangeCover))
+            } else {
+                add(ToolbarMenuItem(tr("refresh", "刷新"), MiuixIcons.Symbol.Refresh.toImageVector()) {
+                    when {
+                        cloud != null -> if (!cloud.loading) model.refreshCloudSongs()
+                        isDailyCollection -> model.refreshCloudDailyCollection()
+                        else -> model.refreshLibrary()
+                    }
+                })
+            }
             if (cloud?.source == "playlist") {
                 add(ToolbarMenuItem(tr("copy_playlist_to_local", "复制到本地"), MiuixIcons.Symbol.Download.toImageVector()) {
                     model.copyCloudPlaylistToLocal(cloud)
                 })
             }
-            add(ToolbarMenuItem(tr("shuffle", "随机播放"), MiuixIcons.Symbol.ConvertFile.toImageVector()) {
-                if (tracks.isNotEmpty()) model.playCollection(tracks, shuffle = true, content = cloud)
-            })
+            // 随机播放不放在这里：歌单头部播放键右侧已有独立入口，菜单里再放一次是重复功能。
             add(ToolbarMenuItem(tr("multi_select", "多选"), MiuixIcons.Symbol.SelectAll.toImageVector(), onClick = onEnterMultiSelect))
+            if (isLocalUserPlaylist) {
+                add(ToolbarMenuItem(tr("delete_playlist", "删除歌单"), MiuixIcons.Symbol.Delete.toImageVector(), onClick = onDeletePlaylist))
+            }
         },
         sortOrder = sortOrder,
         onSelectSort = onSelectSort,

@@ -103,8 +103,8 @@ class HyperCeilerBrandView(context: Context) : FrameLayout(context) {
         content.clipChildren = false
         content.clipToPadding = false
         addView(content, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        logo.setBlendDrawable(R.drawable.ic_auraplayer_sp)
-        wordmark.setBlendDrawable(R.drawable.ic_auraplayer_text_sp)
+        logo.setBlendDrawable(R.drawable.ic_luna_bird_sp)
+        wordmark.setBlendDrawable(R.drawable.ic_lunaplayer_text_sp)
     }
 
     fun configure(
@@ -119,8 +119,8 @@ class HyperCeilerBrandView(context: Context) : FrameLayout(context) {
         enableRootBlur()
         logo.setThemeDark(dark)
         wordmark.setThemeDark(dark)
-        logo.setBlendDrawable(R.drawable.ic_auraplayer_sp)
-        wordmark.setBlendDrawable(R.drawable.ic_auraplayer_text_sp)
+        logo.setBlendDrawable(R.drawable.ic_luna_bird_sp)
+        wordmark.setBlendDrawable(R.drawable.ic_lunaplayer_text_sp)
         logo.layoutParams = LinearLayout.LayoutParams(logoSize, logoSize)
         logo.setOnClickListener { onLogoClick() }
         val textHeight = (textWidth * 105f / 623f).toInt()

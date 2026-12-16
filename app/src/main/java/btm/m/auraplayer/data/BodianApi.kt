@@ -483,7 +483,7 @@ class BodianApi(
         }.awaitAll().filterNotNull()
     }
 
-    private suspend fun featuredPlaylist(index: Int): BodianFeatured? {
+    internal suspend fun featuredPlaylist(index: Int): BodianFeatured? {
         val data = execute("/api/service/home/aiPlaylistDetail", mapOf("index" to index.toString()), null, "GET")
         val songs = parseSongs(data.optJSONArray("musicList"))
         if (songs.isEmpty()) return null

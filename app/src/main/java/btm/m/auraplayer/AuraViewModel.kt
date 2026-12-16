@@ -33,6 +33,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
+import java.io.File
 
 internal const val HEARTBEAT_PLAYBACK_MODE = 3
 internal const val ROAMING_PLAYBACK_MODE = 4
@@ -486,6 +487,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun completeBodianLogin(value: BodianSession, onSuccess: () -> Unit = {}) {
         app.saveBodianSession(value)
+        // 换账号后旧账号的精选快照作废。
+        bodianDiscover = null
+        app.bodianDiscoverCache.clear()
         bodianAccount = CloudAccount(
             userId = value.uid.toLongOrNull() ?: value.uid.hashCode().toLong(),
             nickname = value.nickname.ifBlank { "波点 ${value.uid}" },
@@ -499,6 +503,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         app.clearBodianSession()
         bodianAccount = null
         bodianPlaylists = emptyList()
+        bodianDiscover = null
+        app.bodianDiscoverCache.clear()
     }
 
     /** 波点凭据是 uid/token，协议本身不做远端鉴权校验，重启后直接用本地会话恢复。 */
@@ -634,19 +640,37 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 波点首页的推荐内容。不登录也能拿到，登录后按账号个性化。 */
     fun refreshBodianDiscover(force: Boolean = false) {
-        if (bodianDiscoverLoading || (!force && bodianDiscover?.isEmpty == false)) return
+        if (bodianDiscoverLoading) return
+        // 冷启动先用上次的快照顶上；这一轮必须继续走网络，否则下面的守卫会让快照永久固化。
+        val restoredFromSnapshot = bodianDiscover == null && restoreBodianDiscoverSnapshot()
+        if (!force && !restoredFromSnapshot && bodianDiscover?.isEmpty == false) return
         bodianDiscoverLoading = true
         bodianDiscoverFailed = false
         viewModelScope.launch {
             try {
                 val result = cloudSection { app.bodian.discover() }
-                bodianDiscover = result
-                bodianDiscoverFailed = result == null || result.isEmpty
+                if (result != null) {
+                    bodianDiscover = result
+                    app.bodianDiscoverCache.save(bodianCacheUserId(), result)
+                    bodianDiscoverFailed = result.isEmpty
+                } else {
+                    // 刷新失败时保留已有快照，不要把已经显示的卡片清空。
+                    bodianDiscoverFailed = bodianDiscover?.isEmpty != false
+                }
             } finally {
                 bodianDiscoverLoading = false
             }
         }
     }
+
+    private fun restoreBodianDiscoverSnapshot(): Boolean {
+        val cached = app.bodianDiscoverCache.load(bodianCacheUserId()) ?: return false
+        bodianDiscover = cached
+        return true
+    }
+
+    private fun bodianCacheUserId(): Long =
+        bodianAccount?.userId ?: app.bodianSession.uid.toLongOrNull() ?: 0L
 
     /** 个性化歌单不是真实歌单，只是一组歌曲，直接以现成曲目打开。 */
     fun openBodianFeatured(featured: BodianApi.BodianFeatured) {
@@ -660,6 +684,40 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             MusicCollection("cloud:bodian:featured:${featured.index}", featured.title, "", featured.songs, featured.artwork),
             content,
         )
+    }
+
+    /**
+     * 详情页下拉刷新：只重新请求这一组 AI 歌单，不去碰通用云端刷新。
+     * 请求失败时保留现有歌曲，避免把已经显示的列表清空。
+     */
+    suspend fun refreshBodianFeatured(index: Int) {
+        if (!cloudEnabled) return
+        val item = runCatching { cloudSection { app.bodian.featuredPlaylist(index) } }.getOrNull() ?: return
+        val current = bodianDiscover
+        if (current != null) {
+            bodianDiscover = BodianApi.BodianDiscover(
+                featured = current.featured.map { if (it.index == item.index) item else it },
+                groups = current.groups,
+                singles = current.singles,
+            )
+            bodianDiscover?.let { app.bodianDiscoverCache.save(bodianCacheUserId(), it) }
+        }
+        val collectionKey = "cloud:bodian:featured:${item.index}"
+        collectionDestinations.values.filter { it.collection.key == collectionKey }.forEach { destination ->
+            destination.collection = destination.collection.copy(
+                songs = item.songs,
+                artwork = item.artwork,
+            )
+            destination.cloud?.let { content ->
+                content.songs = item.songs
+                content.offset = 0
+                content.total = item.songs.size
+                content.hasMore = false
+                content.failed = false
+                if (destination.id == activeCollectionId) cloudCollection = content
+            }
+            if (destination.id == activeCollectionId) collection = destination.collection
+        }
     }
 
     /** 波点歌单取曲目时要带的 source 参数。红心歌单固定为 5，其余优先用歌单自己的 sourceType。 */
@@ -3013,6 +3071,62 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         })
     }
 
+    /**
+     * 本地歌单改名。歌单 id 与歌曲列表都不动，收藏、去重、排序、复制全部按 id 匹配，
+     * 所以改名不影响任何引用关系，只换显示名。
+     */
+    fun renameLocalPlaylist(playlistId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        val playlists = history.playlists()
+        val target = playlists.firstOrNull { it.id == playlistId } ?: return
+        if (target.name == trimmed) return
+        if (playlists.any { it.id != playlistId && it.name.equals(trimmed, ignoreCase = true) }) {
+            Toast.makeText(app, tr("playlist_name_exists", "已有同名歌单"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        history.savePlaylists(playlists.map { if (it.id == playlistId) it.copy(name = trimmed) else it })
+    }
+
+    /** 清掉自定义封面，回到第一首歌的封面。 */
+    fun clearLocalPlaylistArtwork(playlistId: String) {
+        history.savePlaylists(history.playlists().map { if (it.id == playlistId) it.copy(artwork = "") else it })
+    }
+
+    /**
+     * 换封面。系统选择器给的是临时授权的 content Uri，重启后可能失效，
+     * 所以先复制进私有目录再存文件路径，并顺手清掉这张歌单的旧封面文件。
+     */
+    fun setLocalPlaylistArtwork(playlistId: String, uri: Uri?) {
+        if (uri == null) return
+        viewModelScope.launch {
+            val path = runCatching {
+                withContext(Dispatchers.IO) {
+                    val dir = File(app.filesDir, "playlist_covers").apply { mkdirs() }
+                    val safeId = playlistId.filter { it.isLetterOrDigit() }.take(32).ifEmpty { "playlist" }
+                    val prefix = "cover_${safeId}_"
+                    val target = File(dir, "$prefix${System.currentTimeMillis()}.jpg")
+                    val input = app.contentResolver.openInputStream(uri) ?: return@withContext null
+                    input.use { source -> target.outputStream().use { sink -> source.copyTo(sink) } }
+                    dir.listFiles()?.filter { file -> file.name.startsWith(prefix) && file.name != target.name }
+                        ?.forEach { it.delete() }
+                    target.absolutePath
+                }
+            }.getOrNull()
+            if (path.isNullOrBlank()) {
+                Toast.makeText(app, tr("cover_import_failed", "封面保存失败"), Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            history.savePlaylists(history.playlists().map { if (it.id == playlistId) it.copy(artwork = path) else it })
+        }
+    }
+
+    fun deleteLocalPlaylist(playlistId: String) {
+        val target = history.playlists().firstOrNull { it.id == playlistId }
+        history.savePlaylists(history.playlists().filterNot { it.id == playlistId })
+        target?.artwork?.takeIf { it.isNotBlank() }?.let { path -> runCatching { File(path).delete() } }
+    }
+
     suspend fun refreshCloudDailyCollectionNow() {
         if (!cloudEnabled || account == null) return
         val generation = cloudGeneration
@@ -3923,6 +4037,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val user = account ?: return emptyList()
         if (!cloudEnabled) return emptyList()
         if (!refresh && dailySongsUserId == user.userId && cloudDailySongs.isNotEmpty()) return cloudDailySongs
+        // 冷启动时先把上次成功拉取的快照顶上，避免首页卡片空窗；网络结果回来后会整条覆盖。
+        if (!refresh && cloudDailySongs.isEmpty()) {
+            val cached = app.dailyCache.load(user.userId)
+            if (cached.isNotEmpty()) {
+                dailySongsUserId = user.userId
+                cloudDailySongs = cached
+            }
+        }
         val inFlight = if (!refresh && dailySongsUserId == user.userId) dailySongsJob?.takeIf { it.isActive } else null
         if (inFlight != null) return inFlight.await().orEmpty()
         val generation = cloudGeneration
@@ -3932,6 +4054,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val tracks = job.await()
         if (generation == cloudGeneration && account?.userId == user.userId && tracks != null) {
             cloudDailySongs = tracks
+            app.dailyCache.save(user.userId, tracks)
         }
         return tracks.orEmpty()
     }
@@ -4183,6 +4306,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val selected = app.switchAccount(userId)
         syncSavedAccounts()
         cloudPlaylists = emptyList()
+        cloudDailySongs = emptyList()
+        app.dailyCache.clear()
         account = selected?.toAccount()
         if (selected == null) return
         loadCloudPlaylists(reset = true)
@@ -4208,6 +4333,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             clearCloudQueue()
             android.webkit.CookieManager.getInstance().removeAllCookies(null)
             cloudPlaylists = emptyList()
+            cloudDailySongs = emptyList()
+            app.dailyCache.clear()
             cloudBusy = false
             account = nextActive?.toAccount()
             if (nextActive != null) {
@@ -4224,6 +4351,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         clearCloudQueue()
         app.useOfficialService()
         syncSavedAccounts()
+        cloudDailySongs = emptyList()
+        app.dailyCache.clear()
         account = null; cloudPlaylists = emptyList(); cloudBusy = false; loginMessage = ""
     }
     fun logout() {
@@ -4235,6 +4364,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         android.webkit.CookieManager.getInstance().removeAllCookies(null)
         account = null
         cloudPlaylists = emptyList()
+        cloudDailySongs = emptyList()
+        app.dailyCache.clear()
         cloudBusy = false
         loginMessage = tr("logged_out", "已退出登录")
     }

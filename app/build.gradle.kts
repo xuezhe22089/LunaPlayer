@@ -1,4 +1,5 @@
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Properties
 
 plugins {
@@ -26,7 +27,22 @@ val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
     !releaseStorePassword.isNullOrEmpty() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrEmpty()
-val buildDate = LocalDate.now().toString().replace('-', '.')
+val buildDateValue = LocalDate.now()
+val buildDate = buildDateValue.toString().replace('-', '.')
+val versionDateFormatter = DateTimeFormatter.ofPattern("yyMMdd")
+fun versionDatePrefix(date: LocalDate = LocalDate.now()): Int = date.format(versionDateFormatter).toInt()
+// 版本号规则：yymmddNN。26121511 = 2026-12-15 的第 11 次打包。
+// 日期每加一天，后两位必须归零（例：26121511 的下一天是 26121600，不是 26121612）；
+// 同一天再次打包才 +1。更新版本请运行 .\gradlew.bat bumpVersion。
+// release 构建会校验日期前缀，日期不对会直接失败并提示这条规则。
+val versionCodeBase = 26121511
+val todayVersionPrefix = versionDatePrefix(buildDateValue)
+if (versionCodeBase / 100 != todayVersionPrefix) {
+    logger.warn(
+        "版本号日期不是今天：versionCodeBase=$versionCodeBase，今天=$todayVersionPrefix。" +
+            "规则是 yymmddNN，跨天后后两位要归零。运行 .\\gradlew.bat bumpVersion 更新。",
+    )
+}
 // 打包变体：加 -PlunaNoSource=true 出「不接入音源」的包——剔除内置音源脚本，启动不注册任何音源。
 // 不加该参数时行为与自用版完全一致。
 val noBuiltinSource = providers.gradleProperty("lunaNoSource").orNull?.toBoolean() == true
@@ -47,7 +63,7 @@ android {
         applicationId = "btm.m.auraplayer.luna"
         minSdk = 33
         targetSdk = 37
-        versionCode = if (noBuiltinSource) 26121512 else 26121511
+        versionCode = versionCodeBase + if (noBuiltinSource) 1 else 0
         versionName = if (noBuiltinSource) "1.0.2-luna-nosrc" else "1.0.2-luna-selfuse"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         buildConfigField("boolean", "BUILTIN_LX_SOURCE", if (noBuiltinSource) "false" else "true")
@@ -109,6 +125,50 @@ android {
             )
         }
     }
+}
+
+tasks.register("verifyVersionCode") {
+    group = "versioning"
+    description = "校验版本号日期前缀，跨天后必须把后两位归零。"
+    doLast {
+        if (providers.gradleProperty("allowStaleVersion").orNull == "true") return@doLast
+        val today = versionDatePrefix()
+        val configuredDate = versionCodeBase / 100
+        if (configuredDate != today) {
+            throw GradleException(
+                "版本号日期不是今天：versionCodeBase=$versionCodeBase，今天=$today。\n" +
+                    "规则：yymmddNN；日期每加一天，后两位必须归零。\n" +
+                    "例如 26121511 的下一天应写 ${today}00，而不是 ${today}12。\n" +
+                    "运行 .\\gradlew.bat bumpVersion 自动更新；临时跳过加 -PallowStaleVersion=true。",
+            )
+        }
+    }
+}
+
+tasks.register("bumpVersion") {
+    group = "versioning"
+    description = "按 yymmddNN 规则递增版本号；跨天后后两位自动归零。"
+    doLast {
+        val scriptFile = project.buildFile
+        val text = scriptFile.readText()
+        val match = Regex("""versionCodeBase = (\d+)""").find(text)
+            ?: throw GradleException("找不到 versionCodeBase，无法自动更新版本号。")
+        val current = match.groupValues[1].toInt()
+        val today = versionDatePrefix()
+        val next = if (current / 100 == today) {
+            val sequence = current % 100 + 1
+            if (sequence > 99) throw GradleException("同一天版本号已到 99，无法继续递增。")
+            today * 100 + sequence
+        } else {
+            today * 100
+        }
+        scriptFile.writeText(text.replaceRange(match.range, "versionCodeBase = $next"))
+        logger.lifecycle("版本号：$current -> $next（规则 yymmddNN，跨天归零）")
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn("verifyVersionCode")
 }
 dependencies {
     implementation("io.github.proify.lyricon:provider:0.1.85")
