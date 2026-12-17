@@ -4,6 +4,8 @@
 
 <h1 align="center"><strong>Luna Player</strong></h1>
 
+<p align="center">QQ 交流群：<strong>1132872157</strong></p>
+
 <p align="center">基于 <a href="https://github.com/ColdP/AuraPlayer">Aura Player</a> 的修改版，支持离线播放、网易云音乐和 QQ 音乐的开源 Android 播放器。</p>
 
 <p align="center">
