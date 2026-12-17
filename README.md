@@ -35,7 +35,13 @@ Aura Player（包名 `btm.m.auraplayer`）是一款面向 Android 13（API 33）
 
 源码版本见 [app/build.gradle.kts](app/build.gradle.kts) 中的 `versionName`。APK 下载和版本更新记录见 [GitHub Releases](https://github.com/ColdP/AuraPlayer/releases)。
 
-历史更新记录见 [1.0.2 发布说明](RELEASE_NOTES_1.0.2.md)、[1.0.1 发布说明](RELEASE_NOTES_1.0.1.md)和 [1.0.0 发布说明](RELEASE_NOTES_1.0.0.md)。
+历史更新记录见 [1.0.2 发布说明](RELEASE_NOTES_1.0.2.md)、[1.0.1 发布说明](RELEASE_NOTES_1.0.1.md)和[1.0.0 发布说明](RELEASE_NOTES_1.0.0.md)。
+
+## 交流群
+
+QQ 交流群：**1132872157**
+
+群内主要用于版本更新通知、问题反馈和使用交流。
 
 ## 功能
 
@@ -174,7 +180,7 @@ Aura-Player/
 本项目按 GNU AGPL-3.0-or-later 分发，改编自 [ColdP/AuraPlayer](https://github.com/ColdP/AuraPlayer)，原作版权声明、`NOTICE.md` 与应用内 `assets/NOTICE` 均原样保留；移植模块与第三方依赖保留各自的许可。应用内可在「设置 → 关于 → 开源代码声明」查看第三方归属。[项目许可证](LICENSE) · [仓库 NOTICE](NOTICE.md) · [应用内声明](app/src/main/assets/NOTICE) · [改动清单](MODIFICATIONS.md)
 
 - Liquid Glass 27 使用 Mochi Compose 0.3.0（Apache-2.0）。[Mochi Compose](https://github.com/feice11/mochi-compose/tree/v0.3.0)
-- 柔光玻璃使用 SoftGlass 0.1.7（Apache-2.0）。[SoftGlass](https://github.com/HaoZai000/SoftGlass/tree/0.1.7)
+- 柔光玻璃使用 SoftGlass 0.1.7（Apache-2.0）。[SoftGlass](https://github.com/HaoZai000/SoftGlass/tree/v0.1.7)
 - 超级岛歌词集成使用 Lyricon Provider 0.1.85（Apache-2.0）。[Lyricon API](https://github.com/tomakino/lyricon-api)
 - 软件音频解码使用 Jellyfin 打包的 Media3 FFmpeg 解码扩展 1.9.0+1（GPL-3.0）。[Jellyfin AndroidX Media](https://github.com/jellyfin/jellyfin-androidx-media/releases/tag/v1.9.0%2B1)
 - 界面风格、玻璃组件、导航动画及关于/捐赠页面布局来源：[HyperChanger](https://github.com/ColdP/HyperChanger)（AGPL-3.0-or-later）；空间封面端侧推理、模型清单与多层视差管线适配自 [HyperChanger Depth Wallpaper](https://github.com/ColdP/HyperChanger-Depth-Wallpaper)（AGPL-3.0-or-later）并参考 [HyperExtreme](https://github.com/22Frederic/HyperExtreme)（AGPL-3.0）。
