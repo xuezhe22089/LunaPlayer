@@ -67,9 +67,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
+import android.widget.Toast
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.*
+import btm.m.auraplayer.download.MusicDownloads
 import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import btm.m.auraplayer.ui.player.findCachedArtworkMemoryEntry
 import coil3.SingletonImageLoader
@@ -87,6 +89,7 @@ import com.kyant.shapes.RoundedCornerStyle
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
@@ -208,6 +211,24 @@ internal fun SongVipBadge(
     )
 }
 
+@Composable
+internal fun DownloadedBadge(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = tr("downloaded_badge", "已下载"),
+        color = tint,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(tint.copy(alpha = 0.12f))
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongRow(
@@ -230,6 +251,7 @@ fun SongRow(
     val haptics = LocalHapticFeedback.current
     val isCurrent = model.current?.key == song.key
     val showVip = song.shouldShowVipBadge(model.settings.value)
+    val showDownloaded = model.isDownloadedMarked(song)
     val rowInteractionModifier = if (onLongPress != null && !selectionMode) {
         Modifier.combinedClickable(
             onClick = onClick,
@@ -366,6 +388,10 @@ fun SongRow(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showDownloaded) {
+                        DownloadedBadge(Color(palette.accentDeep))
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Text(durationText(song.duration), fontSize = 12.sp, color = subColor)
                     TrailingActions(
                         buttonSize = 40.dp,
@@ -425,6 +451,10 @@ fun SongRow(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showDownloaded) {
+                        DownloadedBadge(vipTint)
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Text(durationText(song.duration), fontSize = 12.sp, color = subColor)
                     TrailingActions(
                         buttonSize = 40.dp,
@@ -471,6 +501,10 @@ fun SongRow(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (showDownloaded) {
+                DownloadedBadge(MiuixTheme.colorScheme.primary)
+                Spacer(Modifier.width(6.dp))
+            }
             Text(durationText(song.duration), style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             TrailingActions(
                 buttonSize = 44.dp,
@@ -763,7 +797,7 @@ internal fun DownloadedMusicPage(model: AuraViewModel, padding: PaddingValues) {
     val columns = LocalAuraLayout.current.listColumns
     LaunchedEffect(Unit) { model.refreshDownloadedSongs() }
     LazyColumn(pageContentModifier(), contentPadding = padding) {
-        if (songs.isEmpty()) item { EmptyState(tr("no_downloaded_music", "暂无已下载的音乐"), tr("downloaded_music_hint", "下载完成的网易云音乐会出现在这里")) }
+        if (songs.isEmpty()) item { EmptyState(tr("no_downloaded_music", "暂无已下载的音乐"), tr("downloaded_music_hint", "下载完成的云歌曲会出现在这里")) }
         songRows(songs, model, columns)
     }
 }
@@ -1316,6 +1350,9 @@ private fun PlaylistHeroHeader(
     heroTopWindow: State<Float>,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
+    downloadVisible: Boolean = false,
+    downloadEnabled: Boolean = false,
+    onDownload: () -> Unit = {},
 ) {
     val layout = LocalAuraLayout.current
     val coverSize = if (layout.tablet) 132.dp else 116.dp
@@ -1436,6 +1473,24 @@ private fun PlaylistHeroHeader(
                             colorFilter = ColorFilter.tint(titleColor),
                         )
                     }
+                    if (downloadVisible) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .alpha(if (downloadEnabled) 1f else 0.45f)
+                                .clickable(enabled = downloadEnabled, onClick = onDownload)
+                                .background(shuffleBg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Download.toImageVector(),
+                                contentDescription = tr("download_all", "下载歌单全部云歌曲"),
+                                modifier = Modifier.size(20.dp),
+                                tint = titleColor,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1488,6 +1543,23 @@ internal fun CollectionPage(
     }
     val filteredTracks = remember(tracks, searchQuery) { filterPlaylistSongs(tracks, searchQuery) }
     val isLocalUserPlaylist = localPlaylist != null
+    val detailContext = LocalContext.current
+    val playlistCloudSongs = remember(rawTracks) { rawTracks.filter { it.cloud }.distinctBy { it.key } }
+    var confirmPlaylistDownload by remember(collection.key) { mutableStateOf(false) }
+    val playlistDownloadExisting = remember(playlistCloudSongs, model.downloadedSongs) {
+        playlistCloudSongs.count { MusicDownloads.findLocal(detailContext, it) != null }
+    }
+    val startPlaylistDownload = {
+        val targets = playlistCloudSongs
+        model.enqueueDownloads(targets, null) { succeeded, failed, _ ->
+            val message = when {
+                succeeded > 0 && failed == 0 -> tr("batch_download_started", "已开始下载 %d 首歌曲").format(succeeded)
+                succeeded > 0 -> tr("batch_download_partial", "已开始下载 %d 首，%d 首失败").format(succeeded, failed)
+                else -> tr("download_prepare_failed", "下载准备失败，可在下载管理中重试")
+            }
+            Toast.makeText(detailContext, message, Toast.LENGTH_SHORT).show()
+        }
+    }
     val isOwnedCloudPlaylist = model.isOwnedNeteasePlaylist(cloud)
     val canReorder = !filtering && sortOrder == SongSort.DEFAULT && (isLocalUserPlaylist || isOwnedCloudPlaylist)
 
@@ -1751,6 +1823,12 @@ internal fun CollectionPage(
                     heroTopWindow = heroTopWindow,
                     onPlay = { model.playCollection(displayTracks, content = if (filtering) null else cloud) },
                     onShuffle = { model.playCollection(displayTracks, content = if (filtering) null else cloud, shuffle = true) },
+                    downloadVisible = isLocalUserPlaylist,
+                    downloadEnabled = playlistCloudSongs.isNotEmpty(),
+                    onDownload = {
+                        if (playlistDownloadExisting > 0) confirmPlaylistDownload = true
+                        else startPlaylistDownload()
+                    },
                 )
                 }
             }
@@ -2037,6 +2115,19 @@ internal fun CollectionPage(
     }
     }
     if (addToPlaylist && localPlaylist != null) PlaylistSongPicker(model, localPlaylist, onDismissAddToPlaylist)
+    if (confirmPlaylistDownload) {
+        AuraConfirmationDialog(
+            show = true,
+            title = tr("replace_download_title", "已有本地文件"),
+            summary = "${tr("replace_download_summary_playlist", "歌单中有")} $playlistDownloadExisting ${tr("replace_download_summary_playlist_suffix", "首已下载，继续下载会替换原文件，只保留最新一份。")}",
+            confirmLabel = tr("continue_download", "继续下载"),
+            onDismissRequest = { confirmPlaylistDownload = false },
+            onConfirm = {
+                confirmPlaylistDownload = false
+                startPlaylistDownload()
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

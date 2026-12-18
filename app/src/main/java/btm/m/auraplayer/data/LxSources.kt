@@ -4,18 +4,23 @@ package btm.m.auraplayer.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
+import okhttp3.Protocol
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.Inet4Address
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -24,6 +29,9 @@ const val PROVIDER_LX = "lx"
 
 /** 私有音源单脚本大小上限：5 MB。 */
 const val MAX_LX_SCRIPT_BYTES = 5 * 1024 * 1024
+
+/** 在线音源脚本下载重试次数：安禾站点在国际回源上偶发整段停顿，单次成功率不足。 */
+private const val DOWNLOAD_ATTEMPTS = 6
 
 val Song.isLx: Boolean get() = cloud && provider == PROVIDER_LX
 
@@ -273,6 +281,23 @@ class LxSourceManager internal constructor(
     private val indexFile = File(storageDir, "index.json")
     private val lock = ReentrantLock()
     private val runtime by lazy(runtimeFactory)
+    private val scriptClient by lazy {
+        CloudHttpClient.media.newBuilder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            // 安禾站点在 IPv6 路径上几乎必然卡死（实测 0 字节后超时），有 IPv4 时优先只用 IPv4。
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<java.net.InetAddress> {
+                    val all = Dns.SYSTEM.lookup(hostname)
+                    val v4 = all.filterIsInstance<Inet4Address>()
+                    return if (v4.isNotEmpty()) v4 else all
+                }
+            })
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(150, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
     private val urlCache = HashMap<String, Pair<LxResolution, Long>>()
     private val sources = mutableListOf<LxSource>()
     private val _state = MutableStateFlow<List<LxSource>>(emptyList())
@@ -467,15 +492,58 @@ class LxSourceManager internal constructor(
         if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
             throw LxException("请输入有效的 http:// 或 https:// 音源地址")
         }
-        val request = Request.Builder().url(url).header("User-Agent", "AuraPlayer-LX/1.0").build()
-        val script = CloudHttpClient.media.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) throw LxException("下载音源失败（HTTP ${resp.code}）")
-            val bytes = resp.body?.source()?.readByteArray(MAX_LX_SCRIPT_BYTES.toLong() + 1L)
-                ?: throw LxException("音源响应为空")
-            if (bytes.size > MAX_LX_SCRIPT_BYTES) throw LxException("音源脚本超过 5 MB 上限")
-            String(bytes, Charsets.UTF_8)
+        var lastError: IOException? = null
+        var received = 0
+        repeat(DOWNLOAD_ATTEMPTS) { attempt ->
+            val startedAt = System.currentTimeMillis()
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "AuraPlayer-LX/1.0")
+                .header("Accept", "application/javascript, text/javascript, */*")
+                .header("Accept-Encoding", "identity")
+                // 安禾站点走 Cloudflare，边缘缓存命中时偶发整段停顿；强制回源能明显降低卡死概率。
+                .header("Cache-Control", "no-cache")
+                .header("Pragma", "no-cache")
+                .build()
+            try {
+                scriptClient.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) throw LxException("下载音源失败（HTTP ${resp.code}）")
+                    val body = resp.body ?: throw LxException("音源响应为空")
+                    val out = java.io.ByteArrayOutputStream()
+                    var total = 0
+                    body.byteStream().use { input ->
+                        val chunk = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(chunk)
+                            if (read < 0) break
+                            total += read
+                            received = total
+                            if (total > MAX_LX_SCRIPT_BYTES) throw LxException("音源脚本超过 5 MB 上限")
+                            out.write(chunk, 0, read)
+                        }
+                    }
+                    val bytes = out.toByteArray()
+                    if (bytes.isEmpty()) throw LxException("音源响应为空")
+                    Log.i(
+                        "AuraLxImport",
+                        "脚本下载成功：第 ${attempt + 1} 次尝试，${bytes.size} 字节，耗时 ${System.currentTimeMillis() - startedAt} ms",
+                    )
+                    return url to String(bytes, Charsets.UTF_8)
+                }
+            } catch (e: LxException) {
+                throw e
+            } catch (e: IOException) {
+                lastError = e
+                Log.w(
+                    "AuraLxImport",
+                    "脚本下载第 ${attempt + 1} 次失败：${e::class.java.simpleName}: ${e.message}，" +
+                        "已接收 $received 字节，耗时 ${System.currentTimeMillis() - startedAt} ms",
+                )
+                if (attempt < DOWNLOAD_ATTEMPTS - 1) runCatching { Thread.sleep(600L * (attempt + 1)) }
+            }
         }
-        return url to script
+        Log.e("AuraLxImport", "脚本下载失败，已重试 $DOWNLOAD_ATTEMPTS 次，最后错误：${lastError?.javaClass?.simpleName}: ${lastError?.message}")
+        throw LxException("下载音源失败：网络连续中断，已重试 $DOWNLOAD_ATTEMPTS 次，请稍后再试")
     }
 
     suspend fun importUrl(rawUrl: String): LxSource = withIo {
@@ -682,38 +750,77 @@ class LxSourceManager internal constructor(
         }
     }
 
-    fun resolveDetailedBlocking(platform: String, musicInfo: JSONObject, level: String): LxResolution {
-        val cacheKey = listOf(platform, musicInfo.toString(), level).joinToString("|")
+    fun resolveDetailedBlocking(
+        platform: String,
+        musicInfo: JSONObject,
+        level: String,
+        excludedSources: Set<String> = emptySet(),
+    ): LxResolution {
+        val baseKey = listOf(platform, musicInfo.toString(), level).joinToString("|")
+        // 排除列表参与缓存键：同一请求在换源后会得到不同结果，不能命中上一个源的缓存。
+        val cacheKey = if (excludedSources.isEmpty()) baseKey else baseKey + "|ex:" + excludedSources.sorted().joinToString(",")
         val now = System.currentTimeMillis()
         synchronized(urlCache) {
             urlCache[cacheKey]?.takeIf { it.second > now }?.let { return it.first }
         }
+        val candidates = enabled().filter { it.name !in excludedSources }
+        if (candidates.isEmpty()) {
+            throw LxException("已启用私有音源只剩被排除的源")
+        }
+        val targetRank = AudioSourceRoutingEngine.qualityRankOf(level).coerceAtLeast(0)
+        val durationMs = musicInfo.optLong("duration", 0L).takeIf { it > 0L }
+            ?: musicInfo.optLong("interval", 0L).takeIf { it > 0L } ?: 0L
+        val headers = AudioSourceRouter.defaultHeadersFor(platform)
         val error = StringBuilder()
-        for (source in enabled()) {
+        var best: LxResolution? = null
+        var bestRank = -1
+        val startedAt = System.currentTimeMillis()
+        // 同一档位若前面的脚本只返回低音质（常见于脚本对无损请求只给 128k 试听级 MP3），
+        // 继续问后面的脚本，直到有脚本达到期望档位或用完时间预算，避免第一个响应的低质源胜出。
+        val totalBudgetMs = 4_000L
+        for (source in candidates) {
             val definition = source.platforms.firstOrNull { it.key == platform && it.supports("musicUrl") }
                 ?: continue
+            if (best != null && System.currentTimeMillis() - startedAt >= totalBudgetMs) break
             val quality = pickQuality(definition.qualitys, level)
             val info = JSONObject().put("type", quality).put("musicInfo", musicInfo)
             try {
-                lock.withLock {
+                // 只在执行脚本期间持锁，发请求校验文件头放到锁外，避免一个源的网络耗时卡住后续源。
+                val raw = lock.withLock {
                     runtime.load(source)
-                    val raw = runtime.call(platform, "musicUrl", info) ?: throw LxException("音源没有返回地址")
-                    val value = parseLxResult(raw)
-                    if (value.optString("key") == "error") {
-                        throw LxException(value.optString("message"), source.name)
-                    }
-                    val url = value.optString("url").ifBlank { raw.trim('"') }
-                    if (!url.startsWith("http://", ignoreCase = true) &&
-                        !url.startsWith("https://", ignoreCase = true)
-                    ) throw LxException("音源返回了非 HTTP 地址", source.name)
-                    // 脚本可能不按请求返回文件，从返回地址的扩展名判断实际编码，声明无损但给的是 MP3 时按实际档位记录。
-                    val resolvedLevel = actualLevelFromUrl(url, quality)
-                    val resolution = LxResolution(url, level, resolvedLevel, source.name, platform = platform)
-                    synchronized(urlCache) {
-                        if (urlCache.size > 64) urlCache.entries.removeAll { it.value.second <= now }
-                        urlCache[cacheKey] = resolution to now + 3 * 60 * 1000L
-                    }
+                    runtime.call(platform, "musicUrl", info)
+                } ?: throw LxException("音源没有返回地址")
+                val value = parseLxResult(raw)
+                if (value.optString("key") == "error") {
+                    throw LxException(value.optString("message"), source.name)
+                }
+                val url = value.optString("url").ifBlank { raw.trim('"') }
+                if (!url.startsWith("http://", ignoreCase = true) &&
+                    !url.startsWith("https://", ignoreCase = true)
+                ) throw LxException("音源返回了非 HTTP 地址", source.name)
+                val probe = runCatching {
+                    AudioFormatProbe.probe(
+                        url = url,
+                        headers = headers,
+                        claimedLevel = quality,
+                        durationMs = durationMs,
+                        timeoutMs = 1_800L,
+                    )
+                }.getOrNull()
+                // 先用文件头实测档位，探测超时或无法识别时再退回按 URL 扩展名判断。
+                val resolvedLevel = when {
+                    probe != null && probe.valid && !probe.uncertain && probe.level.isNotBlank() -> probe.level
+                    else -> actualLevelFromUrl(url, quality)
+                }
+                val resolution = LxResolution(url, level, resolvedLevel, source.name, platform = platform)
+                val rank = AudioSourceRoutingEngine.qualityRankOf(resolvedLevel).coerceAtLeast(0)
+                if (rank >= targetRank) {
+                    cacheResolution(cacheKey, resolution, now + 3 * 60 * 1000L)
                     return resolution
+                }
+                if (rank > bestRank) {
+                    best = resolution
+                    bestRank = rank
                 }
             } catch (e: Exception) {
                 if (e is LxException && e.sourceName.isNotBlank()) {
@@ -723,9 +830,22 @@ class LxSourceManager internal constructor(
                 }
             }
         }
+        best?.let { resolution ->
+            // 没有达到期望档位时只短期缓存，下次优先重新找更高音质。
+            cacheResolution(cacheKey, resolution, now + 60_000L)
+            return resolution
+        }
         val detail = error.toString().trim().ifBlank { "没有支持 ${LxPlatforms.label(platform)} 的已启用私有音源" }
         runCatching { android.util.Log.e("AuraLx", "解析失败 [$platform/$level]：$detail") }
         throw LxException("私有音源解析失败：$detail")
+    }
+
+    private fun cacheResolution(cacheKey: String, resolution: LxResolution, expiresAtMs: Long) {
+        synchronized(urlCache) {
+            val now = System.currentTimeMillis()
+            if (urlCache.size > 64) urlCache.entries.removeAll { it.value.second <= now }
+            urlCache[cacheKey] = resolution to expiresAtMs
+        }
     }
 
     /** Only a few sources expose the lyric action; treat it as best-effort. */
@@ -776,7 +896,10 @@ class LxSourceManager internal constructor(
     }
 
     private fun pickQuality(available: List<String>, level: String): String {
-        val stream = btm.m.auraplayer.playback.StreamQuality.entries.firstOrNull { it.level == level }
+        val requested = level.trim()
+        if (requested.isNotEmpty() && requested in available) return requested
+        val stream = btm.m.auraplayer.playback.StreamQuality.entries.firstOrNull { it.level == requested }
+            ?: LxQualities.knownLevels[requested]?.stream
             ?: btm.m.auraplayer.playback.StreamQuality.HIGH
         return LxQualities.pick(available, stream)
     }

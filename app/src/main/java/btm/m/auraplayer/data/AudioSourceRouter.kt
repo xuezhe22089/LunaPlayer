@@ -9,6 +9,9 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * 四档音源调度策略（持久化至 [AuraSettings]）。
@@ -42,6 +45,8 @@ data class AudioTrackQuery(
     val lxMusicInfo: JSONObject? = null,
     /** 用户手动点选时的通道覆盖，null 表示按全局路由模式。 */
     val forcedChannel: ResolvedAudioChannel? = null,
+    /** 本次解析要跳过的私有音源脚本名（例如返回加密容器、解码失败的源）。 */
+    val excludedSources: Set<String> = emptySet(),
 )
 
 data class ResolvedAudioStream(
@@ -53,6 +58,37 @@ data class ResolvedAudioStream(
     val isTrial: Boolean = false,
     val codec: String = streamInfo.codec,
     val fallbackReason: String = "",
+)
+
+/** 单条音源探测结果，供音源优选页展示实测格式、码率与耗时。 */
+data class SourceProbeOutcome(
+    val stream: ResolvedAudioStream?,
+    val probe: AudioProbeResult?,
+    val error: String = "",
+    val elapsedMs: Long = 0L,
+)
+
+/** 音源优选页的一行检测结果。 */
+data class QualityProbeRow(
+    val key: String,
+    val sourceName: String,
+    val channel: ResolvedAudioChannel,
+    val requestedLevel: String,
+    val requestedLabel: String,
+    val declaredSummary: String = "",
+    val actualLevel: String = "",
+    val codec: String = "",
+    val bitrate: Int = 0,
+    val sampleRate: Int = 0,
+    val bits: Int = 0,
+    val contentLength: Long = 0L,
+    val elapsedMs: Long = 0L,
+    val isTrial: Boolean = false,
+    val ok: Boolean = false,
+    val best: Boolean = false,
+    val error: String = "",
+    /** 该候选还在检测中，界面显示“检测中…”。 */
+    val pending: Boolean = false,
 )
 
 /**
@@ -150,6 +186,204 @@ object AudioSourceRoutingEngine {
             }
         }
     }
+
+    /** 统一档位序号，官方档位名与 LX 脚本档位名都能换算；未知档位按最低处理。 */
+    internal fun qualityRankOf(level: String): Int {
+        val normalized = level.trim()
+        if (normalized.isEmpty()) return -1
+        StreamQuality.entries.firstOrNull { it.level.equals(normalized, ignoreCase = true) }
+            ?.let { return it.ordinal }
+        LxQualities.knownLevels[normalized.lowercase(Locale.ROOT)]?.let { return it.stream.ordinal }
+        StreamQuality.entries.firstOrNull { it.name.equals(normalized, ignoreCase = true) }
+            ?.let { return it.ordinal }
+        return -1
+    }
+
+    private data class RaceOutcome(
+        val channel: ResolvedAudioChannel,
+        val stream: ResolvedAudioStream?,
+        val error: String,
+    )
+
+    /**
+     * 并发选源：官方优先与私有优先模式下两路同时发起，按期望音质竞争。
+     * - 优先通道拿到达到期望音质的完整音源立即胜出；
+     * - 另一通道先达标时最多再等 [graceMs]，优先通道仍未达标则使用先到者；
+     * - 都达不到期望音质时，在 [maxWaitMs] 内等完后取实际档位最高的一路。
+     * 仅官方、仅私有仍走旧的单通道逻辑，不改变语义。
+     */
+    fun race(
+        mode: AudioSourceRoutingMode,
+        expectedLevel: String,
+        trackLabel: String,
+        officialAttempt: () -> ResolvedAudioStream?,
+        privateAttempt: () -> ResolvedAudioStream?,
+        onLog: (String) -> Unit = {},
+        graceMs: Long = 1_200L,
+        maxWaitMs: Long = 6_000L,
+    ): ResolvedAudioStream {
+        if (mode == AudioSourceRoutingMode.OFFICIAL_ONLY || mode == AudioSourceRoutingMode.PRIVATE_ONLY) {
+            return route(mode, trackLabel, officialAttempt, privateAttempt, onLog)
+        }
+        val preferredChannel = if (mode == AudioSourceRoutingMode.OFFICIAL_FIRST_FALLBACK_PRIVATE) {
+            ResolvedAudioChannel.OFFICIAL
+        } else {
+            ResolvedAudioChannel.PRIVATE
+        }
+        val expectedRank = qualityRankOf(expectedLevel).coerceAtLeast(0)
+        val executor = Executors.newFixedThreadPool(2) { runnable ->
+            Thread(runnable, "aura-source-race").apply { isDaemon = true }
+        }
+        val completion = ExecutorCompletionService<RaceOutcome>(executor)
+
+        fun submit(channel: ResolvedAudioChannel, label: String, block: () -> ResolvedAudioStream?) {
+            completion.submit {
+                try {
+                    val res = block()
+                    if (res == null || !isHttpUrl(res.url)) {
+                        RaceOutcome(channel, null, "$label 返回空地址或非 HTTP 链接")
+                    } else {
+                        RaceOutcome(channel, res, "")
+                    }
+                } catch (t: Throwable) {
+                    RaceOutcome(channel, null, t.message?.takeIf { it.isNotBlank() } ?: "$label 解析异常")
+                }
+            }
+        }
+
+        val officialLabel = "官方音源"
+        val privateLabel = "私有音源"
+        val officialIsPreferred = preferredChannel == ResolvedAudioChannel.OFFICIAL
+        submit(ResolvedAudioChannel.OFFICIAL, officialLabel, officialAttempt)
+        submit(ResolvedAudioChannel.PRIVATE, privateLabel, privateAttempt)
+
+        var preferredDone = false
+        var secondaryDone = false
+        var preferredStream: ResolvedAudioStream? = null
+        var secondaryStream: ResolvedAudioStream? = null
+        var preferredTrial: ResolvedAudioStream? = null
+        var secondaryTrial: ResolvedAudioStream? = null
+        var preferredError = ""
+        var secondaryError = ""
+        var secondaryMetAtNs = -1L
+        val startNs = System.nanoTime()
+
+        fun rankOf(stream: ResolvedAudioStream): Int = qualityRankOf(stream.streamInfo.level).coerceAtLeast(0)
+        fun meetsExpected(stream: ResolvedAudioStream): Boolean = rankOf(stream) >= expectedRank
+        fun elapsedMs(): Long = (System.nanoTime() - startNs) / 1_000_000L
+        fun pickBestFull(): ResolvedAudioStream? {
+            val pref = preferredStream
+            val sec = secondaryStream
+            return when {
+                pref != null && sec != null -> if (rankOf(sec) > rankOf(pref)) sec else pref
+                pref != null -> pref
+                else -> sec
+            }
+        }
+        fun pickBestTrial(): ResolvedAudioStream? {
+            val pref = preferredTrial
+            val sec = secondaryTrial
+            return when {
+                pref != null -> pref
+                else -> sec
+            }
+        }
+        fun combinedError(): String {
+            val prefLabel = if (officialIsPreferred) officialLabel else privateLabel
+            val secLabel = if (officialIsPreferred) privateLabel else officialLabel
+            return "$prefLabel 失败：${preferredError.ifBlank { "未返回可用音源" }}；" +
+                "$secLabel 失败：${secondaryError.ifBlank { "未返回可用音源" }}"
+        }
+
+        try {
+            var pending = 2
+            while (true) {
+                // 优先通道拿到达到期望档位的完整音源，立即胜出。
+                preferredStream?.takeIf { meetsExpected(it) }?.let { winner ->
+                    onLog("[路由][$trackLabel] 并发选源命中优先通道 ${winner.sourceName} (${winner.streamInfo.level}，期望 $expectedLevel)")
+                    return winner
+                }
+                // 另一通道先达到期望档位：等优先通道一小段时间，期间优先通道达标则优先通道胜出。
+                val secondaryHit = secondaryStream?.takeIf { meetsExpected(it) }
+                if (secondaryHit != null) {
+                    if (preferredDone) {
+                        onLog("[路由][$trackLabel] 优先通道未达标，采用另一通道 ${secondaryHit.sourceName} (${secondaryHit.streamInfo.level}，期望 $expectedLevel)")
+                        return secondaryHit
+                    }
+                    val now = System.nanoTime()
+                    if (secondaryMetAtNs < 0) {
+                        secondaryMetAtNs = now
+                    } else if ((now - secondaryMetAtNs) / 1_000_000L >= graceMs) {
+                        onLog("[路由][$trackLabel] 优先通道等待超时，采用先达标者 ${secondaryHit.sourceName} (${secondaryHit.streamInfo.level}，期望 $expectedLevel)")
+                        return secondaryHit
+                    }
+                }
+                // 优先通道已经结束且没有完整音源（失败或只有试听），另一通道有完整音源就直接用。
+                if (preferredDone && preferredStream == null) {
+                    secondaryStream?.let { winner ->
+                        onLog("[路由][$trackLabel] 优先通道不可用（$preferredError），采用另一通道 ${winner.sourceName} (${winner.streamInfo.level})")
+                        return winner
+                    }
+                }
+                if (preferredDone && secondaryDone) break
+                val elapsed = elapsedMs()
+                if (elapsed >= maxWaitMs) break
+                var waitMs = maxWaitMs - elapsed
+                if (secondaryMetAtNs >= 0) {
+                    val graceLeft = graceMs - (System.nanoTime() - secondaryMetAtNs) / 1_000_000L
+                    if (graceLeft < waitMs) waitMs = graceLeft
+                }
+                if (waitMs <= 0) continue
+                val future = completion.poll(waitMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+                if (future == null) continue
+                pending -= 1
+                val outcome = future.get()
+                val isPreferred = outcome.channel == preferredChannel
+                if (isPreferred) {
+                    preferredDone = true
+                    val stream = outcome.stream
+                    if (stream == null) {
+                        preferredError = outcome.error
+                        onLog("[路由][$trackLabel] 优先通道失败：${outcome.error}")
+                    } else if (stream.isTrial) {
+                        preferredTrial = stream
+                        preferredError = "仅返回试听片段"
+                        onLog("[路由][$trackLabel] 优先通道仅返回试听片段，继续等待另一通道")
+                    } else {
+                        preferredStream = stream
+                    }
+                } else {
+                    secondaryDone = true
+                    val stream = outcome.stream
+                    if (stream == null) {
+                        secondaryError = outcome.error
+                        onLog("[路由][$trackLabel] 另一通道失败：${outcome.error}")
+                    } else if (stream.isTrial) {
+                        secondaryTrial = stream
+                        secondaryError = "仅返回试听片段"
+                        onLog("[路由][$trackLabel] 另一通道仅返回试听片段")
+                    } else {
+                        secondaryStream = stream
+                    }
+                }
+                if (pending == 0) break
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        pickBestFull()?.let { winner ->
+            onLog("[路由][$trackLabel] 并发选源结束，取可用最高档 ${winner.sourceName} (${winner.streamInfo.level}，期望 $expectedLevel)")
+            return winner
+        }
+        pickBestTrial()?.let { trial ->
+            onLog("[路由][$trackLabel] 只有试听片段可用，保留 ${trial.sourceName} 作为兜底")
+            return trial
+        }
+        val combined = combinedError()
+        onLog("[路由][$trackLabel] 双通道均失败：$combined")
+        throw IOException(combined)
+    }
 }
 
 /**
@@ -162,6 +396,103 @@ class AudioSourceRouter(
     private val bodianApi: () -> BodianApi,
     private val lxSources: () -> LxSourceManager,
 ) {
+    private data class FailureRecord(val reason: String, val expiresAtMs: Long)
+
+    private val failures = java.util.concurrent.ConcurrentHashMap<String, FailureRecord>()
+
+    private fun failureKey(query: AudioTrackQuery, channel: ResolvedAudioChannel): String =
+        listOf(query.provider, query.remoteId, query.lxPlatform, query.requestedLevel, channel.name).joinToString("|")
+
+    private fun failureTtlMs(reason: String): Long {
+        val lower = reason.lowercase(Locale.ROOT)
+        val transient = listOf("timeout", "超时", "failed to connect", "unable to resolve", "network", "网络", "eof", "reset", "socket")
+        return if (transient.any { lower.contains(it) }) 60_000L else 600_000L
+    }
+
+    private fun rememberedFailure(query: AudioTrackQuery, channel: ResolvedAudioChannel): String? {
+        val key = failureKey(query, channel)
+        val record = failures[key] ?: return null
+        if (record.expiresAtMs <= System.currentTimeMillis()) {
+            failures.remove(key)
+            return null
+        }
+        return record.reason
+    }
+
+    private fun recordFailure(query: AudioTrackQuery, channel: ResolvedAudioChannel, reason: String) {
+        failures[failureKey(query, channel)] = FailureRecord(reason, System.currentTimeMillis() + failureTtlMs(reason))
+    }
+
+    private fun clearFailure(query: AudioTrackQuery, channel: ResolvedAudioChannel) {
+        failures.remove(failureKey(query, channel))
+    }
+
+    /** 手动重新检测时清空全部失败记忆。 */
+    fun clearFailureMemory(query: AudioTrackQuery? = null) {
+        if (query == null) failures.clear() else {
+            clearFailure(query, ResolvedAudioChannel.OFFICIAL)
+            clearFailure(query, ResolvedAudioChannel.PRIVATE)
+        }
+    }
+
+    /**
+     * 选源之后、交给播放器之前做一次文件头校验。
+     * 响应不是音频或明确试听片段时抛出，让并发选源改用另一路；
+     * 探测超时或网络异常保持原结论，不拦截正常播放。
+     */
+    private fun verifyStream(query: AudioTrackQuery, stream: ResolvedAudioStream): ResolvedAudioStream {
+        val probe = AudioFormatProbe.probe(
+            url = stream.url,
+            headers = stream.headers,
+            claimedLevel = stream.streamInfo.level,
+            durationMs = query.durationMs,
+        )
+        if (probe.uncertain) return stream
+        if (!probe.valid) {
+            throw IOException("音源地址不是有效音频：${probe.error.ifBlank { "文件头校验失败" }}")
+        }
+        val claimedRank = AudioSourceRoutingEngine.qualityRankOf(stream.streamInfo.level)
+        val actualRank = AudioSourceRoutingEngine.qualityRankOf(probe.level)
+        val allowLevelCorrection = claimedRank in 0..StreamQuality.HIRES.ordinal && actualRank >= 0
+        val actualLevel = if (allowLevelCorrection) probe.level else stream.streamInfo.level
+        val info = stream.streamInfo.copy(
+            level = actualLevel,
+            codec = probe.codec.ifBlank { stream.streamInfo.codec },
+            bitrate = if (probe.bitrate > 0) probe.bitrate else stream.streamInfo.bitrate,
+            sampleRate = if (probe.sampleRate > 0) probe.sampleRate else stream.streamInfo.sampleRate,
+            bits = if (probe.bits > 0) probe.bits else stream.streamInfo.bits,
+            isTrial = stream.isTrial || probe.isTrial,
+            resolvedBy = stream.streamInfo.resolvedBy,
+        )
+        return stream.copy(streamInfo = info, isTrial = info.isTrial, codec = info.codec)
+    }
+
+    private fun officialAttemptWithMemory(query: AudioTrackQuery): ResolvedAudioStream? {
+        rememberedFailure(query, ResolvedAudioChannel.OFFICIAL)?.let {
+            throw IOException("官方音源最近失败过（$it），暂时跳过重试")
+        }
+        return try {
+            resolveOfficialBlocking(query)?.let { verifyStream(query, it) }?.also {
+                if (!it.isTrial) clearFailure(query, ResolvedAudioChannel.OFFICIAL)
+            }
+        } catch (e: Exception) {
+            recordFailure(query, ResolvedAudioChannel.OFFICIAL, e.message ?: "官方音源解析失败")
+            throw e
+        }
+    }
+
+    private fun privateAttemptWithMemory(query: AudioTrackQuery): ResolvedAudioStream? {
+        rememberedFailure(query, ResolvedAudioChannel.PRIVATE)?.let {
+            throw IOException("私有音源最近失败过（$it），暂时跳过重试")
+        }
+        return try {
+            verifyStream(query, resolvePrivateLxBlocking(query)).also { clearFailure(query, ResolvedAudioChannel.PRIVATE) }
+        } catch (e: Exception) {
+            recordFailure(query, ResolvedAudioChannel.PRIVATE, e.message ?: "私有音源解析失败")
+            throw e
+        }
+    }
+
     fun resolveBlocking(query: AudioTrackQuery): ResolvedAudioStream {
         val mode = modeProvider()
         val trackLabel = buildString {
@@ -172,9 +503,9 @@ class AudioSourceRouter(
         }
         query.forcedChannel?.let { channel ->
             val forced = if (channel == ResolvedAudioChannel.OFFICIAL) {
-                resolveOfficialBlocking(query)
+                resolveOfficialBlocking(query)?.let { verifyStream(query, it) }
             } else {
-                resolvePrivateLxBlocking(query)
+                runCatching { verifyStream(query, resolvePrivateLxBlocking(query)) }.getOrNull()
             }
             if (forced == null || !forced.url.startsWith("http", ignoreCase = true)) {
                 throw IOException(if (channel == ResolvedAudioChannel.OFFICIAL) "官方通道返回空地址" else "私有通道返回空地址")
@@ -182,11 +513,26 @@ class AudioSourceRouter(
             lxSources().console.append("[路由][$trackLabel] 手动指定 ${if (channel == ResolvedAudioChannel.OFFICIAL) "官方" else "私有"} 命中 ${forced.sourceName}")
             return forced
         }
-        return AudioSourceRoutingEngine.route(
+        val officialBlock = if (mode == AudioSourceRoutingMode.OFFICIAL_FIRST_FALLBACK_PRIVATE ||
+            mode == AudioSourceRoutingMode.PRIVATE_FIRST_FALLBACK_OFFICIAL
+        ) {
+            { officialAttemptWithMemory(query) }
+        } else {
+            { resolveOfficialBlocking(query)?.let { verifyStream(query, it) } }
+        }
+        val privateBlock = if (mode == AudioSourceRoutingMode.OFFICIAL_FIRST_FALLBACK_PRIVATE ||
+            mode == AudioSourceRoutingMode.PRIVATE_FIRST_FALLBACK_OFFICIAL
+        ) {
+            { privateAttemptWithMemory(query) }
+        } else {
+            { verifyStream(query, resolvePrivateLxBlocking(query)) }
+        }
+        return AudioSourceRoutingEngine.race(
             mode = mode,
+            expectedLevel = query.requestedLevel,
             trackLabel = trackLabel,
-            officialAttempt = { resolveOfficialBlocking(query) },
-            privateAttempt = { resolvePrivateLxBlocking(query) },
+            officialAttempt = officialBlock,
+            privateAttempt = privateBlock,
             onLog = { line ->
                 runCatching { lxSources().console.append(line) }
                 runCatching { android.util.Log.i("AuraRouter", line) }
@@ -194,9 +540,42 @@ class AudioSourceRouter(
         )
     }
 
+    /** 音源优选页按指定通道与档位探测单条候选，不走并发竞争，也不读写失败记忆。 */
+    fun probeCandidateBlocking(query: AudioTrackQuery): SourceProbeOutcome {
+        val start = System.nanoTime()
+        fun elapsed(): Long = (System.nanoTime() - start) / 1_000_000L
+        return try {
+            val stream = when (query.forcedChannel) {
+                ResolvedAudioChannel.OFFICIAL -> resolveOfficialBlocking(query)
+                ResolvedAudioChannel.PRIVATE -> resolvePrivateLxBlocking(query)
+                else -> resolveBlocking(query)
+            } ?: throw IOException("未返回音源")
+            if (!stream.url.startsWith("http://", ignoreCase = true) && !stream.url.startsWith("https://", ignoreCase = true)) {
+                throw IOException("返回非 HTTP 地址")
+            }
+            val probe = AudioFormatProbe.probe(
+                url = stream.url,
+                headers = stream.headers,
+                claimedLevel = stream.streamInfo.level,
+                durationMs = query.durationMs,
+            )
+            if (!probe.uncertain && !probe.valid) {
+                SourceProbeOutcome(stream, probe, "不是有效音频：${probe.error.ifBlank { "文件头校验失败" }}", elapsed())
+            } else {
+                SourceProbeOutcome(stream, probe, "", elapsed())
+            }
+        } catch (e: Exception) {
+            SourceProbeOutcome(null, null, e.message?.takeIf { it.isNotBlank() } ?: "解析失败", elapsed())
+        }
+    }
+
     /** 下载管道复用同一套四档调度策略，并保留平台/CDN 所需请求头。 */
-    fun resolveDownloadSourceBlocking(song: Song, quality: StreamQuality): DownloadSource {
-        val query = queryFromSong(song, quality.level)
+    fun resolveDownloadSourceBlocking(
+        song: Song,
+        quality: StreamQuality,
+        excludedSources: Set<String> = emptySet(),
+    ): DownloadSource {
+        val query = queryFromSong(song, quality.level).copy(excludedSources = excludedSources)
         val resolved = resolveBlocking(query)
         val codec = resolved.codec.ifBlank {
             when {
@@ -211,6 +590,7 @@ class AudioSourceRouter(
             quality = quality,
             headers = resolved.headers,
             sourceName = resolved.sourceName,
+            channel = resolved.channel.name,
         )
     }
 
@@ -325,7 +705,12 @@ class AudioSourceRouter(
             val musicInfo = query.lxMusicInfo?.takeIf { it.length() > 0 }
                 ?: buildMusicInfoFromQuery(directPlatform, query.remoteId, query)
             try {
-                val resolution = manager.resolveDetailedBlocking(directPlatform, musicInfo, query.requestedLevel)
+                val resolution = manager.resolveDetailedBlocking(
+                    directPlatform,
+                    musicInfo,
+                    query.requestedLevel,
+                    query.excludedSources,
+                )
                 return toResolvedPrivateStream(resolution)
             } catch (e: Exception) {
                 directError = e
@@ -337,7 +722,12 @@ class AudioSourceRouter(
             val matched = findCrossPlatformMatch(manager, directPlatform, query)
             if (matched != null) {
                 val (targetPlatform, matchedInfo) = matched
-                val resolution = manager.resolveDetailedBlocking(targetPlatform, matchedInfo, query.requestedLevel)
+                val resolution = manager.resolveDetailedBlocking(
+                    targetPlatform,
+                    matchedInfo,
+                    query.requestedLevel,
+                    query.excludedSources,
+                )
                 return toResolvedPrivateStream(resolution)
             }
         }

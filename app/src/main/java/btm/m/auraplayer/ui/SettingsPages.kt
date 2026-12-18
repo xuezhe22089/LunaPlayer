@@ -53,6 +53,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Audio
 import top.yukonga.miuix.kmp.icon.symbol.Camera1
 import top.yukonga.miuix.kmp.icon.symbol.CloudFill
+import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Financial
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.MyDevice
@@ -268,6 +269,14 @@ fun SettingsPage(
                     title = tr("audio_effects", "音效"),
                     startAction = iconSlot(MiuixIcons.Symbol.SoundWave.toImageVector(), hyperGreen, "volume-medium"),
                 ) { open("audio_effects") }
+                Preference(
+                    title = tr("download_manager", "下载管理"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Download.toImageVector(), hyperBlue, "cloud-download"),
+                ) { open("download_manager") }
+                Preference(
+                    title = tr("download_settings", "下载设置"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Download.toImageVector(), hyperGreen, "arrow-down-tray"),
+                ) { open("download_settings") }
             }
         }
         item {
@@ -1192,7 +1201,7 @@ private fun LazyListScope.cloudGeneralItems(
             ) { index ->
                 model.changeAudioCacheMaxMb(cacheOptions[index])
             }
-            CloudCachePreference(model)
+            CloudCachePreference(model, onOpenDownloads = { open("download_manager") })
         }
     }
 }
@@ -1270,7 +1279,6 @@ private fun LazyListScope.neteaseCloudItems(
             ) { index ->
                 model.changeNeteaseQuality(neteaseQualityOptions[index])
             }
-            Preference(tr("downloaded_music", "已下载的音乐"), onClick = { open("downloads") })
             if (includeCachePreference) CloudCachePreference(model)
             SwitchPreference(tr("heartbeat_mode", "心动模式"), checked = model.settings.value.heartbeatEnabled,
                 onCheckedChange = { enabled -> model.updateSettings { it.copy(heartbeatEnabled = enabled) } })

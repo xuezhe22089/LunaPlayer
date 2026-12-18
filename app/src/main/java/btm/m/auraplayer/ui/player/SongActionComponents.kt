@@ -15,8 +15,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.data.Song
+import btm.m.auraplayer.data.isBodian
+import btm.m.auraplayer.data.isLx
 import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.qqMid
 import btm.m.auraplayer.download.MusicDownloads
@@ -169,6 +172,16 @@ internal fun SheetSongHeader(song: Song, expressive: PlayerExpressiveColors?, tr
     }
 }
 
+private fun fallbackDownloadOptions(song: Song): List<CloudQuality> {
+    val levels = when {
+        song.isQq -> listOf(StreamQuality.STANDARD, StreamQuality.HIGHER, StreamQuality.HIGH, StreamQuality.LOSSLESS)
+        song.isBodian -> listOf(StreamQuality.STANDARD, StreamQuality.HIGH, StreamQuality.LOSSLESS)
+        song.isLx -> StreamQuality.entries
+        else -> listOf(StreamQuality.STANDARD, StreamQuality.HIGHER, StreamQuality.HIGH, StreamQuality.LOSSLESS)
+    }
+    return levels.map { CloudQuality(it, AudioDetails()) }
+}
+
 /** Download options belong to the song whose actions were opened. */
 @Composable
 internal fun SongDownloadPreference(
@@ -182,6 +195,7 @@ internal fun SongDownloadPreference(
     var loading by remember(song.key) { mutableStateOf(true) }
     var failed by remember(song.key) { mutableStateOf(false) }
     var retry by remember(song.key) { mutableIntStateOf(0) }
+    var confirmReplace by remember(song.key) { mutableStateOf<StreamQuality?>(null) }
     val downloadRevision = remember { mutableIntStateOf(0) }
     DisposableEffect(context) {
         val prefs = MusicDownloads.completedPreferences(context)
@@ -193,27 +207,34 @@ internal fun SongDownloadPreference(
         if (!active || !song.cloud) return@LaunchedEffect
         loading = true; failed = false
         try {
-            levels = if (song.isQq) model.app.qq.qualityDetails(song.qqMid()) else model.app.api.qualityDetails(song.id)
-        }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
-        finally { loading = false }
+            val fetched = when {
+                song.isQq -> model.app.qq.qualityDetails(song.qqMid())
+                song.isBodian || song.isLx -> emptyList()
+                else -> model.app.api.qualityDetails(song.id)
+            }
+            levels = fetched.ifEmpty { fallbackDownloadOptions(song) }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            levels = fallbackDownloadOptions(song)
+            failed = levels.isEmpty()
+        } finally { loading = false }
     }
     val actual = if (model.current?.key == song.key) streamQuality(model.streamInfo) else streamQuality(PlaybackStreams.forSong(song))
-    val options = (levels + listOfNotNull(actual)).distinctBy { it.quality }
-    val downloadedQualities = remember(song.key, options, downloadRevision.intValue) {
-        options.filter { MusicDownloads.isDownloaded(context, song, it.quality) }
-            .mapTo(mutableSetOf()) { it.quality }
-    }
-    val current = options.firstOrNull { it.quality == model.quality } ?: options.lastOrNull()
+    val localRecord = remember(song.key, downloadRevision.intValue) { MusicDownloads.findLocal(context, song) }
+    val localQuality = localRecord?.quality?.let { level -> StreamQuality.entries.firstOrNull { it.level == level } }
+    val options = (levels + listOfNotNull(actual, localQuality?.let { CloudQuality(it, AudioDetails()) }))
+        .distinctBy { it.quality }
+    val current = options.firstOrNull { it.quality == localQuality }
+        ?: options.firstOrNull { it.quality == model.quality }
+        ?: options.lastOrNull()
     fun label(value: CloudQuality): String {
         val details = cloudDownloadText(value, song)
-        return if (value.quality in downloadedQualities) "${tr("downloaded", "已下载")} · $details" else details
+        return if (localRecord?.quality == value.quality.level) "${tr("downloaded", "已下载")} · $details" else details
     }
     val title = tr("download", "下载")
     MochiSheetPageLink(
         title = title,
-        enabled = active && !model.downloadBusy,
+        enabled = active,
         anchor = { open, enabled ->
             SheetActionRow(
                 icon = MiuixIcons.Symbol.Download.toImageVector(),
@@ -232,19 +253,25 @@ internal fun SongDownloadPreference(
             return@MochiSheetPageLink
         }
         var selectedQuality by remember(song.key) { mutableStateOf<StreamQuality?>(null) }
-        var downloadFailed by remember(song.key) { mutableStateOf(false) }
         val choice = options.firstOrNull { it.quality == selectedQuality } ?: current
-        val busy = model.downloadBusy
+        val startDownload: (StreamQuality) -> Unit = { quality ->
+            model.enqueueDownloads(listOf(song), quality) { succeeded, failureCount, _ ->
+                val text = when {
+                    succeeded > 0 && failureCount == 0 -> tr("download_queued", "已加入下载队列")
+                    succeeded > 0 -> "${tr("download_queued_partial", "已加入")} $succeeded，${tr("download_failed_count", "失败")} $failureCount"
+                    else -> tr("download_prepare_failed", "下载准备失败，可在下载管理中重试")
+                }
+                Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+            }
+            onBack()
+        }
         AuraSheetListCard {
             for (option in options) {
                 MochiSheetListRow(
                     title = label(option),
                     checked = option.quality == choice?.quality,
-                    enabled = !busy,
-                    onClick = {
-                        selectedQuality = option.quality
-                        downloadFailed = false
-                    },
+                    enabled = true,
+                    onClick = { selectedQuality = option.quality },
                 )
             }
             if (loading && options.isEmpty()) {
@@ -253,33 +280,37 @@ internal fun SongDownloadPreference(
             if (!loading && (failed || options.isEmpty())) {
                 MochiSheetListRow(
                     title = tr("quality_retry", "获取音质失败，点击重试"),
-                    enabled = !busy,
+                    enabled = true,
                     onClick = { retry++ },
                 )
             }
         }
-        if (downloadFailed) {
-            MochiText(
-                tr("download_unavailable", "下载失败，此音质可能需要会员或购买，请选择其他音质重试"),
-                color = MochiTheme.colorScheme.error,
-                style = MochiTheme.textStyles.subhead,
-            )
-        }
         MochiButton(
             onClick = {
-                if (choice != null && !model.downloadBusy) {
-                    downloadFailed = false
-                    model.download(song, choice.quality) { success ->
-                        if (success) onBack() else downloadFailed = true
-                    }
+                val target = choice ?: return@MochiButton
+                if (MusicDownloads.findLocal(context, song) != null) {
+                    confirmReplace = target.quality
+                } else {
+                    startDownload(target.quality)
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !busy && choice != null,
+            enabled = choice != null,
         ) {
-            MochiText(
-                if (busy) tr("preparing_download", "正在准备…") else title,
-                style = MochiTheme.textStyles.body,
+            MochiText(title, style = MochiTheme.textStyles.body)
+        }
+        val pendingReplace = confirmReplace
+        if (pendingReplace != null) {
+            AuraConfirmationDialog(
+                show = true,
+                title = tr("replace_download_title", "已有本地文件"),
+                summary = tr("replace_download_summary", "继续下载会替换当前已下载的文件，只保留最新一份。"),
+                confirmLabel = tr("continue_download", "继续下载"),
+                onDismissRequest = { confirmReplace = null },
+                onConfirm = {
+                    confirmReplace = null
+                    startDownload(pendingReplace)
+                },
             )
         }
     }

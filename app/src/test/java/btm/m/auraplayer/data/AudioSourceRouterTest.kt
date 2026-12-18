@@ -14,11 +14,12 @@ class AudioSourceRouterTest {
         channel: ResolvedAudioChannel,
         name: String,
         isTrial: Boolean = false,
+        level: String = "exhigh",
     ) = ResolvedAudioStream(
         url = url,
         channel = channel,
         sourceName = name,
-        streamInfo = StreamInfo(level = "exhigh", codec = "MP3", bitrate = 320_000, sampleRate = 44_100, isTrial = isTrial),
+        streamInfo = StreamInfo(level = level, codec = "MP3", bitrate = 320_000, sampleRate = 44_100, isTrial = isTrial),
         headers = mapOf("User-Agent" to "Test"),
         isTrial = isTrial,
     )
@@ -161,5 +162,113 @@ class AudioSourceRouterTest {
             assertEquals(mode, AudioSourceRoutingMode.fromKey(mode.key))
         }
         assertEquals(AudioSourceRoutingMode.OFFICIAL_FIRST_FALLBACK_PRIVATE, AudioSourceRoutingMode.fromKey("unknown"))
+    }
+
+    @Test
+    fun racePrefersPreferredChannelWhenItMeetsExpectedQuality() {
+        val result = AudioSourceRoutingEngine.race(
+            mode = AudioSourceRoutingMode.OFFICIAL_FIRST_FALLBACK_PRIVATE,
+            expectedLevel = "lossless",
+            trackLabel = "netease:1",
+            officialAttempt = { stream("https://official.example/a.flac", ResolvedAudioChannel.OFFICIAL, "网易云官方", level = "lossless") },
+            privateAttempt = { stream("https://private.example/a.flac", ResolvedAudioChannel.PRIVATE, "私有源", level = "hires") },
+            graceMs = 60,
+            maxWaitMs = 400,
+        )
+        assertEquals(ResolvedAudioChannel.OFFICIAL, result.channel)
+        assertEquals("https://official.example/a.flac", result.url)
+    }
+
+    @Test
+    fun raceReturnsSecondaryWhenPreferredIsTooSlow() {
+        val start = System.currentTimeMillis()
+        val result = AudioSourceRoutingEngine.race(
+            mode = AudioSourceRoutingMode.OFFICIAL_FIRST_FALLBACK_PRIVATE,
+            expectedLevel = "lossless",
+            trackLabel = "netease:2",
+            officialAttempt = {
+                Thread.sleep(300)
+                stream("https://official.example/slow.flac", ResolvedAudioChannel.OFFICIAL, "网易云官方", level = "lossless")
+            },
+            privateAttempt = { stream("https://private.example/fast.flac", ResolvedAudioChannel.PRIVATE, "私有源", level = "lossless") },
+            graceMs = 60,
+            maxWaitMs = 800,
+        )
+        val elapsed = System.currentTimeMillis() - start
+        assertEquals(ResolvedAudioChannel.PRIVATE, result.channel)
+        assertTrue("elapsed=$elapsed", elapsed < 280)
+    }
+
+    @Test
+    fun raceUsesSecondaryWhenPreferredOnlyReturnsTrial() {
+        val result = AudioSourceRoutingEngine.race(
+            mode = AudioSourceRoutingMode.OFFICIAL_FIRST_FALLBACK_PRIVATE,
+            expectedLevel = "exhigh",
+            trackLabel = "netease:vip",
+            officialAttempt = {
+                stream("https://official.example/trial.mp3", ResolvedAudioChannel.OFFICIAL, "网易云官方", isTrial = true)
+            },
+            privateAttempt = { stream("https://private.example/full.flac", ResolvedAudioChannel.PRIVATE, "私有源", level = "exhigh") },
+            graceMs = 60,
+            maxWaitMs = 400,
+        )
+        assertEquals(ResolvedAudioChannel.PRIVATE, result.channel)
+        assertFalse(result.isTrial)
+    }
+
+    @Test
+    fun racePicksHighestActualQualityWhenNobodyMeetsExpected() {
+        val result = AudioSourceRoutingEngine.race(
+            mode = AudioSourceRoutingMode.OFFICIAL_FIRST_FALLBACK_PRIVATE,
+            expectedLevel = "hires",
+            trackLabel = "netease:3",
+            officialAttempt = { stream("https://official.example/320.mp3", ResolvedAudioChannel.OFFICIAL, "网易云官方", level = "exhigh") },
+            privateAttempt = { stream("https://private.example/flac.flac", ResolvedAudioChannel.PRIVATE, "私有源", level = "lossless") },
+            graceMs = 60,
+            maxWaitMs = 400,
+        )
+        assertEquals(ResolvedAudioChannel.PRIVATE, result.channel)
+        assertEquals("lossless", result.streamInfo.level)
+    }
+
+    @Test
+    fun raceKeepsTrialAsFallbackWhenOtherChannelFails() {
+        val result = AudioSourceRoutingEngine.race(
+            mode = AudioSourceRoutingMode.OFFICIAL_FIRST_FALLBACK_PRIVATE,
+            expectedLevel = "exhigh",
+            trackLabel = "netease:4",
+            officialAttempt = {
+                stream("https://official.example/trial.mp3", ResolvedAudioChannel.OFFICIAL, "网易云官方", isTrial = true)
+            },
+            privateAttempt = { throw LxException("未启用私有音源") },
+            graceMs = 60,
+            maxWaitMs = 400,
+        )
+        assertTrue(result.isTrial)
+        assertEquals(ResolvedAudioChannel.OFFICIAL, result.channel)
+    }
+
+    @Test(expected = IOException::class)
+    fun raceThrowsWhenBothChannelsFail() {
+        AudioSourceRoutingEngine.race(
+            mode = AudioSourceRoutingMode.OFFICIAL_FIRST_FALLBACK_PRIVATE,
+            expectedLevel = "exhigh",
+            trackLabel = "netease:5",
+            officialAttempt = { throw IOException("HTTP 403") },
+            privateAttempt = { throw LxException("脚本超时") },
+            graceMs = 60,
+            maxWaitMs = 400,
+        )
+    }
+
+    @Test
+    fun qualityRankMapsOfficialAndLxLevels() {
+        assertEquals(0, AudioSourceRoutingEngine.qualityRankOf("standard"))
+        assertEquals(2, AudioSourceRoutingEngine.qualityRankOf("exhigh"))
+        assertEquals(3, AudioSourceRoutingEngine.qualityRankOf("lossless"))
+        assertEquals(3, AudioSourceRoutingEngine.qualityRankOf("flac"))
+        assertEquals(4, AudioSourceRoutingEngine.qualityRankOf("flac24bit"))
+        assertEquals(4, AudioSourceRoutingEngine.qualityRankOf("hires"))
+        assertEquals(-1, AudioSourceRoutingEngine.qualityRankOf(""))
     }
 }

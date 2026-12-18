@@ -123,6 +123,8 @@ data class NowPlayingConfig(
     val immersiveLyrics: Boolean = false,
     val immersiveSeconds: Int = 5,
     val fullscreenGlass: Boolean = true,
+    /** 播放、上一首、下一首按钮使用和右上角更多按钮相同的玻璃材质。默认关闭。 */
+    val transportGlass: Boolean = false,
     val materialBackground: MaterialPlayerBackground = MaterialPlayerBackground.MATERIAL,
     val materialColorMix: Int = 50,
     val glowProgress: GlowProgressStyle = GlowProgressStyle.OFF,
@@ -215,7 +217,7 @@ internal object NowPlayingCodec {
         put("openFromNotification", c.openFromNotification); put("keepLyricsAwake", c.keepLyricsAwake)
         put("showAudioInfo", c.showAudioInfo); put("swipeTracks", c.swipeTracks)
         put("immersiveLyrics", c.immersiveLyrics); put("immersiveSeconds", c.immersiveSeconds)
-        put("fullscreenGlass", c.fullscreenGlass); put("materialBackground", c.materialBackground.name)
+        put("fullscreenGlass", c.fullscreenGlass); put("transportGlass", c.transportGlass); put("materialBackground", c.materialBackground.name)
         put("materialColorMix", c.materialColorMix); put("glowProgress", c.glowProgress.name)
         put("lyricTheme", c.lyricTheme.name)
         put("tokyoSceneTime", c.tokyoSceneTime.name)
@@ -280,6 +282,7 @@ internal object NowPlayingCodec {
             immersiveLyrics = j.optBoolean("immersiveLyrics", defaults.immersiveLyrics),
             immersiveSeconds = j.optInt("immersiveSeconds", defaults.immersiveSeconds).coerceIn(0, 30),
             fullscreenGlass = j.optBoolean("fullscreenGlass", defaults.fullscreenGlass),
+            transportGlass = j.optBoolean("transportGlass", defaults.transportGlass),
             materialBackground = MaterialPlayerBackground.entries.firstOrNull { it.name == j.optString("materialBackground") } ?: defaults.materialBackground,
             materialColorMix = j.optInt("materialColorMix", defaults.materialColorMix).coerceIn(0, 100),
             glowProgress = GlowProgressStyle.entries.firstOrNull { it.name == j.optString("glowProgress") } ?: defaults.glowProgress,

@@ -31,6 +31,8 @@ import btm.m.auraplayer.ui.tr
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import java.io.File
@@ -190,16 +192,23 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var qualityLoading by mutableStateOf(false); private set
     var qualityError by mutableStateOf(false); private set
     var qualityDetails by mutableStateOf<List<btm.m.auraplayer.playback.CloudQuality>>(emptyList()); private set
+    var qualityProbeRows by mutableStateOf<List<QualityProbeRow>>(emptyList()); private set
+    var qualityProbeLoading by mutableStateOf(false); private set
+    /** 用户在检测结果里点选并正在试听/使用的那一行（row.key）。 */
+    var selectedProbeKey by mutableStateOf<String?>(null); private set
     var playbackSpeed by mutableFloatStateOf(playbackPreferences.speed); private set
     var sleepRemaining by mutableLongStateOf(0L); private set
     internal var sleepTimerEnd by mutableStateOf<SleepTimerEnd?>(null); private set
-    var downloadBusy by mutableStateOf(false); private set
     var downloadedSongs by mutableStateOf<List<Song>>(emptyList()); private set
+    var downloadedMarkerKeys by mutableStateOf<Set<String>>(emptySet()); private set
     private val downloadsPreferences = btm.m.auraplayer.download.MusicDownloads.completedPreferences(application)
     private val downloadsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> refreshDownloadedSongs() }
+    private var downloadRefreshJob: Job? = null
     var streamInfo by mutableStateOf<btm.m.auraplayer.playback.StreamInfo?>(null); private set
     private var qualityJob: Job? = null
     private var qualitySongKey: String? = null
+    private var qualityProbeJob: Job? = null
+    private var qualityProbeGeneration = 0
     var localAudioDetails by mutableStateOf<btm.m.auraplayer.playback.AudioDetails?>(null); private set
     private var localAudioBase: btm.m.auraplayer.playback.AudioDetails? = null
     private var audioJob: Job? = null
@@ -768,7 +777,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: tr("lx_import_failed", "私有音源导入失败")
+                android.util.Log.e("AuraLxImport", "URL 导入失败: $url", e)
+                error = e.message?.takeIf { it.isNotBlank() } ?: tr("lx_import_failed", "私有音源导入失败")
                 onResult(false, "")
             }
         }
@@ -1016,13 +1026,37 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         cloudPlaylists = emptyList(); qqPlaylists = emptyList(); qqRecommended = emptyList(); cloudBusy = false
     }
     private var controller: MediaController? = null
-    private val knownSongs = mutableMapOf<String, Song>()
+    private val knownSongs = object : LinkedHashMap<String, Song>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Song>?): Boolean = size > 8192
+    }
     private val artistArtworkCache = mutableStateMapOf<Long, String>()
     private val songArtistCache = mutableMapOf<String, List<SongArtist>>()
     private val cloudCreditsSongSeeds = mutableMapOf<Long, Song>()
     private val songCreditsCache = mutableMapOf<Long, SongCreditsData>()
     private val prefetchedArtists = mutableSetOf<Long>()
     private var lastCurrentKey: String? = null
+    /** 本地文件已被外部删除或无法读取时，本次会话内不再把它当本地源使用，回退在线解析。 */
+    private val brokenLocalUris = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** 本地已下载歌曲不解析，直接用下载记录填充档位与编码信息。 */
+    private fun streamInfoOf(song: Song?): btm.m.auraplayer.playback.StreamInfo? {
+        if (song == null) return null
+        btm.m.auraplayer.playback.PlaybackStreams.forSong(song)?.let { return it }
+        if (!song.cloud) return null
+        val local = btm.m.auraplayer.download.MusicDownloads.findLocal(app, song) ?: return null
+        if (local.uri in brokenLocalUris) return null
+        val kbps = if (song.duration > 0L && local.sizeBytes > 0L) {
+            ((local.sizeBytes * 8L) / song.duration).toInt()
+        } else 0
+        return btm.m.auraplayer.playback.StreamInfo(
+            level = local.quality,
+            codec = local.codec,
+            bitrate = kbps,
+            sampleRate = 0,
+            resolvedBy = tr("local_audio", "本地音频"),
+        )
+    }
+
     private val future = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -1035,7 +1069,12 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 qualityError = false
                 availableQualities = emptyList()
                 qualityDetails = emptyList()
-                streamInfo = current?.let(btm.m.auraplayer.playback.PlaybackStreams::forSong)
+                qualityProbeJob?.cancel()
+                qualityProbeGeneration++
+                qualityProbeLoading = false
+                qualityProbeRows = emptyList()
+                selectedProbeKey = null
+                streamInfo = streamInfoOf(current)
             }
             queue = (0 until player.mediaItemCount).map { songFor(player.getMediaItemAt(it)) }
             queueIndex = player.currentMediaItemIndex
@@ -1066,6 +1105,25 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             knownSongs[mediaItem?.mediaId]?.let(history::record)
         }
         override fun onPlayerError(e: PlaybackException) {
+            val player = controller
+            val song = current
+            val uri = player?.currentMediaItem?.localConfiguration?.uri?.toString().orEmpty()
+            val local = if (song != null && song.cloud) btm.m.auraplayer.download.MusicDownloads.findLocal(app, song) else null
+            if (player != null && song != null && local != null && uri == local.uri) {
+                // 本地记录还在但文件已失效：本次会话不再用它，自动回退在线解析并保持进度。
+                brokenLocalUris += local.uri
+                val index = player.currentMediaItemIndex
+                val pos = player.currentPosition
+                val resume = player.playWhenReady
+                streamInfo = null
+                runCatching {
+                    player.replaceMediaItem(index, mediaItem(song))
+                    player.prepare()
+                    player.playWhenReady = resume
+                    if (pos > 0) player.seekTo(index, pos)
+                }
+                return
+            }
             error = tr("playback_error", "播放失败，请检查文件、网络或歌曲播放权限")
         }
     }
@@ -1081,7 +1139,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             while (isActive) {
                 controller?.let { player ->
-                    streamInfo = current?.let(btm.m.auraplayer.playback.PlaybackStreams::forSong)
+                    streamInfo = streamInfoOf(current)
                     position = player.currentPosition.coerceAtLeast(0)
                     duration = player.duration.takeIf { it > 0 } ?: current?.duration ?: 0
                     sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
@@ -1407,27 +1465,34 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             song.isLx -> lxQuality
             else -> neteaseQuality
         }
-        val uri = if (song.cloud) {
-            val base = android.net.Uri.parse(song.uri)
-            base.buildUpon().clearQuery().apply {
-                for (name in base.queryParameterNames) {
-                    if (name !in setOf("quality", "manual", "t", "ar", "al", "d")) {
-                        base.getQueryParameters(name).forEach { value -> appendQueryParameter(name, value) }
+        val local = if (song.cloud) btm.m.auraplayer.download.MusicDownloads.findLocal(app, song) else null
+        // 已下载歌曲一律直接播放本地文件，不因手动选择更高在线档位改走云端解析。
+        val useLocal = local != null && local.uri !in brokenLocalUris
+        val uri = when {
+            useLocal -> local.uri
+            song.cloud -> {
+                val base = android.net.Uri.parse(song.uri)
+                base.buildUpon().clearQuery().apply {
+                    for (name in base.queryParameterNames) {
+                        if (name !in setOf("quality", "manual", "t", "ar", "al", "d")) {
+                            base.getQueryParameters(name).forEach { value -> appendQueryParameter(name, value) }
+                        }
                     }
-                }
-                appendQueryParameter("quality", targetQuality.level)
-                if (manualQuality) appendQueryParameter("manual", "1")
-                forcedChannel?.let { channel ->
-                    appendQueryParameter("force", if (channel == ResolvedAudioChannel.OFFICIAL) "official" else "private")
-                }
-                if (!song.isLx) {
-                    if (song.title.isNotBlank()) appendQueryParameter("t", song.title)
-                    if (song.artist.isNotBlank()) appendQueryParameter("ar", song.artist)
-                    if (song.album.isNotBlank()) appendQueryParameter("al", song.album)
-                    if (song.duration > 0L) appendQueryParameter("d", song.duration.toString())
-                }
-            }.build().toString()
-        } else song.uri
+                    appendQueryParameter("quality", targetQuality.level)
+                    if (manualQuality) appendQueryParameter("manual", "1")
+                    forcedChannel?.let { channel ->
+                        appendQueryParameter("force", if (channel == ResolvedAudioChannel.OFFICIAL) "official" else "private")
+                    }
+                    if (!song.isLx) {
+                        if (song.title.isNotBlank()) appendQueryParameter("t", song.title)
+                        if (song.artist.isNotBlank()) appendQueryParameter("ar", song.artist)
+                        if (song.album.isNotBlank()) appendQueryParameter("al", song.album)
+                        if (song.duration > 0L) appendQueryParameter("d", song.duration.toString())
+                    }
+                }.build().toString()
+            }
+            else -> song.uri
+        }
         return MediaItem.Builder().setMediaId(song.key).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setAlbumTitle(song.album)
             .setExtras(android.os.Bundle().apply {
@@ -1716,6 +1781,174 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             finally { if (current?.key == song.key) qualityLoading = false }
         }
     }
+    /** 音源优选页：并发探测官方各档与私有源各档，记录实测格式、码率、耗时与失败原因。 */
+    private data class ProbeCandidate(
+        val key: String,
+        val sourceName: String,
+        val channel: ResolvedAudioChannel,
+        val level: String,
+        val label: String,
+        val declared: String,
+    )
+
+    private fun probeLevelLabel(level: String): String = when (level.lowercase()) {
+        "standard" -> tr("quality_quick_standard", "标准 128k")
+        "higher" -> tr("quality_quick_higher", "较高 192k")
+        "exhigh" -> tr("quality_quick_high", "极高 320k")
+        "lossless" -> tr("quality_quick_lossless", "无损 FLAC")
+        else -> LxQualities.of(level).label
+    }
+
+    private fun probeDeclaredSummary(audio: btm.m.auraplayer.playback.AudioDetails?): String {
+        if (audio == null) return ""
+        val bitrate = audio.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" }
+        val codec = audio.codec.takeIf { it.isNotBlank() }
+        return listOfNotNull(codec, bitrate).joinToString(" · ")
+    }
+
+    fun probeQualitySources() {
+        val song = current?.takeIf { it.cloud || it.isLx } ?: return
+        val startKey = song.key
+        qualityProbeJob?.cancel()
+        val generation = ++qualityProbeGeneration
+        qualityProbeLoading = true
+        qualityProbeJob = viewModelScope.launch {
+            try {
+                val candidates = mutableListOf<ProbeCandidate>()
+                val officialName = when {
+                    song.isQq -> "QQ 音乐官方"
+                    song.isBodian -> "波点音乐官方"
+                    else -> "网易云音乐官方"
+                }
+                val details = qualityDetails
+                if (details.isNotEmpty()) {
+                    details.forEach { cloud ->
+                        val level = cloud.quality.level
+                        candidates += ProbeCandidate(
+                            key = "official:$level",
+                            sourceName = officialName,
+                            channel = ResolvedAudioChannel.OFFICIAL,
+                            level = level,
+                            label = probeLevelLabel(level),
+                            declared = probeDeclaredSummary(cloud.audio),
+                        )
+                    }
+                } else {
+                    availableQualities.forEach { quality ->
+                        candidates += ProbeCandidate(
+                            key = "official:${quality.level}",
+                            sourceName = officialName,
+                            channel = ResolvedAudioChannel.OFFICIAL,
+                            level = quality.level,
+                            label = probeLevelLabel(quality.level),
+                            declared = "",
+                        )
+                    }
+                }
+                val lxName = currentLxSourceName().ifBlank { "私有音源" }
+                currentLxQualityOptions().forEach { quality ->
+                    candidates += ProbeCandidate(
+                        key = "private:${quality.level}",
+                        sourceName = lxName,
+                        channel = ResolvedAudioChannel.PRIVATE,
+                        level = quality.level,
+                        label = quality.label,
+                        declared = quality.detail,
+                    )
+                }
+                if (generation == qualityProbeGeneration) selectedProbeKey = null
+                if (candidates.isEmpty()) {
+                    if (generation == qualityProbeGeneration) qualityProbeRows = emptyList()
+                    return@launch
+                }
+                // 先占位显示“检测中…”，每完成一条就用实测结果替换对应行，不再等全部结束才显示。
+                val slots = MutableList(candidates.size) { index ->
+                    val candidate = candidates[index]
+                    QualityProbeRow(
+                        key = candidate.key,
+                        sourceName = candidate.sourceName,
+                        channel = candidate.channel,
+                        requestedLevel = candidate.level,
+                        requestedLabel = candidate.label,
+                        declaredSummary = candidate.declared,
+                        pending = true,
+                    )
+                }
+                if (generation == qualityProbeGeneration) qualityProbeRows = slots.toList()
+                // 重新检测时清空旧的失败记忆，避免命中缓存式跳过。
+                runCatching { app.audioRouter.clearFailureMemory() }
+                val probeGate = Semaphore(4)
+                coroutineScope {
+                    candidates.forEachIndexed { index, candidate ->
+                        launch(Dispatchers.IO) {
+                            val row = probeGate.withPermit { probeSingleCandidate(song, candidate) }
+                            withContext(Dispatchers.Main) {
+                                if (generation != qualityProbeGeneration || current?.key != startKey) return@withContext
+                                slots[index] = row
+                                qualityProbeRows = slots.toList()
+                            }
+                        }
+                    }
+                }
+                if (generation != qualityProbeGeneration || current?.key != startKey) return@launch
+                val rows = slots.toList()
+                val bestRank = rows.filter { it.ok && !it.isTrial }
+                    .maxOfOrNull { AudioSourceRoutingEngine.qualityRankOf(it.actualLevel) } ?: -1
+                val bestRow = if (bestRank < 0) null else rows
+                    .filter { it.ok && !it.isTrial && AudioSourceRoutingEngine.qualityRankOf(it.actualLevel) == bestRank }
+                    .minByOrNull { it.elapsedMs }
+                qualityProbeRows = rows.map { row ->
+                    row.copy(best = bestRow != null && row.key == bestRow.key)
+                }
+            } finally {
+                if (generation == qualityProbeGeneration) qualityProbeLoading = false
+            }
+        }
+    }
+
+    private suspend fun probeSingleCandidate(
+        song: Song,
+        candidate: ProbeCandidate,
+    ): QualityProbeRow {
+        val query = app.audioRouter.queryFromSong(song, candidate.level, candidate.channel)
+        val outcome = app.audioRouter.probeCandidateBlocking(query)
+        val probe = outcome.probe
+        val stream = outcome.stream
+        val actualLevel = probe?.level?.takeIf { it.isNotBlank() }
+            ?: stream?.streamInfo?.level.orEmpty()
+        return QualityProbeRow(
+            key = candidate.key,
+            sourceName = candidate.sourceName,
+            channel = candidate.channel,
+            requestedLevel = candidate.level,
+            requestedLabel = candidate.label,
+            declaredSummary = candidate.declared,
+            actualLevel = actualLevel,
+            codec = probe?.codec?.takeIf { it.isNotBlank() }
+                ?: stream?.streamInfo?.codec.orEmpty(),
+            bitrate = probe?.bitrate?.takeIf { it > 0 }
+                ?: stream?.streamInfo?.bitrate ?: 0,
+            sampleRate = probe?.sampleRate?.takeIf { it > 0 }
+                ?: stream?.streamInfo?.sampleRate ?: 0,
+            bits = probe?.bits?.takeIf { it > 0 }
+                ?: stream?.streamInfo?.bits ?: 0,
+            contentLength = probe?.contentLength ?: 0L,
+            elapsedMs = outcome.elapsedMs,
+            isTrial = probe?.isTrial == true || stream?.isTrial == true,
+            ok = outcome.error.isBlank() && stream != null,
+            error = outcome.error,
+        )
+    }
+
+    /** 音源优选页点选检测结果：标记为使用中并在页内直接试听（按原档位映射播放器档位并强制对应通道）。 */
+    fun selectQualityProbeRow(row: QualityProbeRow) {
+        if (row.pending) return
+        selectedProbeKey = row.key
+        val stream = StreamQuality.entries.firstOrNull { it.level == row.requestedLevel }
+            ?: LxQualities.of(row.requestedLevel).stream
+        selectQualityForCurrent(stream, row.channel)
+    }
+
     val wifiQualityPreference: btm.m.auraplayer.playback.StreamQuality?
         get() = playbackPreferences.wifiQuality
 
@@ -1947,7 +2180,138 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         return true
     }
-    fun refreshDownloadedSongs() { downloadedSongs = btm.m.auraplayer.download.MusicDownloads.downloadedSongs(app) }
+    fun refreshDownloadedSongs() {
+        downloadRefreshJob?.cancel()
+        downloadRefreshJob = viewModelScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                btm.m.auraplayer.download.MusicDownloads.downloadedSongs(app) to
+                    btm.m.auraplayer.download.MusicDownloads.downloadedMarkerKeys(app)
+            }
+            downloadedSongs = snapshot.first
+            downloadedMarkerKeys = snapshot.second
+        }
+    }
+
+    fun isDownloadedMarked(song: Song): Boolean =
+        if (song.cloud) song.key in downloadedMarkerKeys else song.uri in downloadedMarkerKeys
+
+    fun localDownloadFor(song: Song): btm.m.auraplayer.download.LocalDownload? =
+        btm.m.auraplayer.download.MusicDownloads.findLocal(app, song)
+
+    fun localDownloadForCurrent(): btm.m.auraplayer.download.LocalDownload? {
+        val song = current ?: return null
+        // 读取状态，确保下载完成刷新列表时 Compose 能重新计算本地音频标识。
+        downloadedSongs.size
+        if (!song.cloud) return btm.m.auraplayer.download.MusicDownloads.findLocal(app, song)
+        val local = btm.m.auraplayer.download.MusicDownloads.findLocal(app, song) ?: return null
+        if (manualQualityActive) {
+            val requested = requestedStreamQualityLevel()
+            if (requested != null && btm.m.auraplayer.download.MusicDownloads.qualityRank(requested) >
+                btm.m.auraplayer.download.MusicDownloads.qualityRank(local.quality)) return null
+        }
+        return local
+    }
+
+    private fun expectedDownloadQuality(song: Song): StreamQuality {
+        val downloadPreferences = btm.m.auraplayer.download.DownloadPreferences(app)
+        val base = downloadPreferences.targetQualityOrNull() ?: when {
+            song.isQq -> qqQuality
+            song.isLx -> lxQuality
+            else -> neteaseQuality
+        }
+        val metered = btm.m.auraplayer.data.NetworkTrafficPolicy.isMetered(app)
+        return playbackPreferences.effectiveQuality(base, metered)
+    }
+
+    private val pendingDownloadKeys: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * 只负责建任务和唤醒下载队列，音源解析、下载、转码全部交给后台队列。
+     * 退出页面或进程被杀后任务仍保留在下载管理里。
+     */
+    fun enqueueDownloads(
+        tracks: List<Song>,
+        quality: StreamQuality?,
+        onFinished: (succeeded: Int, failed: Int, skipped: Int) -> Unit = { _, _, _ -> },
+    ) {
+        val unique = tracks.filter { it.cloud }.distinctBy { it.key }
+        val queued = mutableListOf<Song>()
+        var skipped = tracks.size - unique.size
+        for (song in unique) {
+            if (pendingDownloadKeys.add(song.key)) queued += song else skipped++
+        }
+        if (queued.isEmpty()) {
+            onFinished(0, 0, skipped)
+            return
+        }
+        viewModelScope.launch {
+            var succeeded = 0
+            var failed = 0
+            try {
+                withContext(Dispatchers.IO) {
+                    queued.forEach { song ->
+                        try {
+                            val target = quality ?: expectedDownloadQuality(song)
+                            btm.m.auraplayer.download.MusicDownloads.begin(app, song, target)
+                            succeeded++
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            failed++
+                        }
+                    }
+                }
+                if (succeeded > 0) btm.m.auraplayer.download.DownloadCoordinator.ensurePump(app)
+            } finally {
+                queued.forEach { pendingDownloadKeys.remove(it.key) }
+                refreshDownloadedSongs()
+            }
+            onFinished(succeeded, failed, skipped)
+        }
+    }
+
+    fun pauseDownloadTask(id: Long) = btm.m.auraplayer.download.MusicDownloads.pause(app, id)
+    fun resumeDownloadTask(id: Long) = btm.m.auraplayer.download.MusicDownloads.resume(app, id)
+    fun cancelDownloadTask(id: Long) = btm.m.auraplayer.download.MusicDownloads.cancel(app, id)
+    fun pauseAllDownloads() = btm.m.auraplayer.download.MusicDownloads.pauseAll(app)
+    fun resumeAllDownloads() = btm.m.auraplayer.download.MusicDownloads.resumeAll(app)
+    fun cancelAllDownloads() = btm.m.auraplayer.download.MusicDownloads.cancelAll(app)
+    fun retryDownloadTask(task: btm.m.auraplayer.download.DownloadTask) =
+        btm.m.auraplayer.download.MusicDownloads.retry(app, task.id)
+    fun removeFailedDownloadTask(id: Long) = btm.m.auraplayer.download.MusicDownloads.removeFailed(app, id)
+
+    fun deleteDownloadedRecord(record: btm.m.auraplayer.download.LocalDownload) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                btm.m.auraplayer.download.MusicDownloads.deleteCompleted(app, listOf(record))
+            }
+            refreshDownloadedSongs()
+        }
+    }
+
+    fun cleanupDuplicateDownloads(records: List<btm.m.auraplayer.download.LocalDownload>) {
+        if (records.isEmpty()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                btm.m.auraplayer.download.MusicDownloads.deleteCompleted(app, records)
+            }
+            refreshDownloadedSongs()
+        }
+    }
+
+    fun clearCompletedDownloads() {
+        viewModelScope.launch {
+            val records = withContext(Dispatchers.IO) {
+                btm.m.auraplayer.download.MusicDownloads.completedRecords(app)
+            }
+            withContext(Dispatchers.IO) {
+                btm.m.auraplayer.download.MusicDownloads.deleteCompleted(app, records)
+            }
+            refreshDownloadedSongs()
+        }
+    }
+
     fun changePlaybackSpeed(value: Float) {
         if (value !in listOf(.5f, .75f, 1f, 1.5f, 2f, 3f)) return
         controller?.setPlaybackSpeed(value)
@@ -1966,80 +2330,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         sleepTimerEnd = service.sleepTimerEnd
         sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
     }
-    /** 期望音质优先，拿不到就按档位往下退。波点自己还有一层服务端降级，这里是统一兜底。 */
-    private fun downloadQualityFallback(quality: StreamQuality): List<StreamQuality> = when (quality) {
-        StreamQuality.STANDARD -> listOf(StreamQuality.STANDARD)
-        StreamQuality.HIGHER -> listOf(StreamQuality.HIGHER, StreamQuality.STANDARD)
-        StreamQuality.HIGH -> listOf(StreamQuality.HIGH, StreamQuality.HIGHER, StreamQuality.STANDARD)
-        else -> listOf(quality, StreamQuality.HIGH, StreamQuality.HIGHER, StreamQuality.STANDARD)
-    }
-
-    private suspend fun resolveDownloadSourceWithFallback(
-        song: Song,
-        quality: StreamQuality,
-    ): btm.m.auraplayer.playback.DownloadSource {
-        var lastFailure: Exception? = null
-        for (candidate in downloadQualityFallback(quality)) {
-            try {
-                return withContext(Dispatchers.IO) { app.audioRouter.resolveDownloadSourceBlocking(song, candidate) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastFailure = e
-            }
-        }
-        throw lastFailure ?: IllegalStateException("DOWNLOAD_SOURCE_UNAVAILABLE")
-    }
-
     fun download(song: Song, quality: btm.m.auraplayer.playback.StreamQuality, complete: (Boolean) -> Unit) {
-        if (!song.cloud || downloadBusy) {
-            complete(false)
-            return
-        }
-        downloadBusy = true
-        viewModelScope.launch {
-            try {
-                val source = resolveDownloadSourceWithFallback(song, quality)
-                withContext(Dispatchers.IO) { btm.m.auraplayer.download.MusicDownloads.enqueue(app, song, source) }
-                complete(true)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                error = e.message ?: tr("download_unavailable", "下载失败，请尝试切换音源策略或音质")
-                complete(false)
-            } finally { downloadBusy = false }
-        }
+        enqueueDownloads(listOf(song), quality) { succeeded, _, _ -> complete(succeeded > 0) }
     }
     fun downloadSongs(
         tracks: List<Song>,
         quality: btm.m.auraplayer.playback.StreamQuality,
         complete: (succeeded: Int, failed: Int) -> Unit,
     ) {
-        val targets = tracks.filter { it.cloud }.distinctBy { it.key }
-        if (targets.isEmpty() || downloadBusy) {
-            complete(0, if (targets.isEmpty()) tracks.size else 0)
-            return
-        }
-        downloadBusy = true
-        viewModelScope.launch {
-            var succeeded = 0
-            var failed = 0
-            try {
-                for (song in targets) {
-                    try {
-                        val source = resolveDownloadSourceWithFallback(song, quality)
-                        withContext(Dispatchers.IO) { btm.m.auraplayer.download.MusicDownloads.enqueue(app, song, source) }
-                        succeeded++
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        failed++
-                    }
-                }
-                complete(succeeded, failed)
-            } finally {
-                downloadBusy = false
-            }
-        }
+        enqueueDownloads(tracks, quality) { succeeded, failed, _ -> complete(succeeded, failed) }
     }
     fun openSongAlbum(song: Song) = openSongCatalog(song, false)
     fun openSongArtist(song: Song) = openSongCatalog(song, true)

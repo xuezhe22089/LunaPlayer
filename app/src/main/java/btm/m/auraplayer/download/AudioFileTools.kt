@@ -3,6 +3,7 @@ package btm.m.auraplayer.download
 import org.json.JSONObject
 import java.io.*
 import java.nio.charset.StandardCharsets.UTF_8
+import java.util.Locale
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
@@ -24,12 +25,13 @@ object AudioFileTools {
     fun decode(input: File, output: File, fallback: MusicTags): DecodedAudio {
         RandomAccessFile(input, "r").use { source ->
             require(source.length() >= 4) { "EMPTY_AUDIO" }
-            val signature = ByteArray(minOf(8L, source.length()).toInt()).also(source::readFully)
-            if (!signature.contentEquals("CTENFDAM".toByteArray())) {
-                val codec = detectCodec(input)
-                require(codec in setOf("flac", "mp3")) { "UNSUPPORTED_AUDIO" }
-                return DecodedAudio(input, codec, fallback)
-            }
+        val signature = ByteArray(minOf(8L, source.length()).toInt()).also(source::readFully)
+        if (!signature.contentEquals("CTENFDAM".toByteArray())) {
+            val codec = detectCodec(input)
+            // 不做解密：未知或加密容器直接失败，不落一个打不开的文件。
+            require(codec.isNotEmpty()) { "UNSUPPORTED_OR_ENCRYPTED_AUDIO" }
+            return DecodedAudio(input, codec, fallback)
+        }
             source.skipBytes(2)
             val encryptedKey = source.block(1024 * 1024).map { (it.toInt() xor 0x64).toByte() }.toByteArray()
             val key = aes(encryptedKey, "hzHRAmso5kInbaxW").drop(17).toByteArray()
@@ -69,21 +71,60 @@ object AudioFileTools {
                 }
             }
             val codec = detectCodec(output)
-            require(codec in setOf("flac", "mp3")) { "INVALID_DECODED_AUDIO" }
+            require(codec.isNotEmpty()) { "INVALID_DECODED_AUDIO" }
             return DecodedAudio(output, codec, tags, cover)
         }
     }
+
+    /** 按文件头识别容器，不信扩展名和 Content-Type。 */
     fun detectCodec(file: File): String = file.inputStream().use { input ->
-        val b = ByteArray(4); input.read(b)
+        val b = ByteArray(12)
+        val read = input.read(b)
+        if (read <= 0) return ""
         when {
-            b.contentEquals("fLaC".toByteArray()) -> "flac"
-            b.take(3).toByteArray().contentEquals("ID3".toByteArray()) || (b[0].toInt() and 255 == 255 && b[1].toInt() and 224 == 224) -> "mp3"
+            read >= 4 && b.copyOf(4).contentEquals("fLaC".toByteArray()) -> "flac"
+            read >= 4 && b.copyOf(4).contentEquals("OggS".toByteArray()) -> "ogg"
+            read >= 12 && b.copyOf(4).contentEquals("RIFF".toByteArray()) &&
+                b.copyOfRange(8, 12).contentEquals("WAVE".toByteArray()) -> "wav"
+            read >= 8 && b.copyOfRange(4, 8).contentEquals("ftyp".toByteArray()) -> "m4a"
+            read >= 3 && b.copyOf(3).contentEquals("ID3".toByteArray()) -> "mp3"
+            // ADTS 的 0xFFF1 也会命中 MP3 帧同步，先判 AAC。
+            read >= 2 && (b[0].toInt() and 0xFF) == 0xFF && (b[1].toInt() and 0xF6) == 0xF0 -> "aac"
+            read >= 2 && (b[0].toInt() and 0xFF) == 0xFF && (b[1].toInt() and 0xE0) == 0xE0 -> "mp3"
             else -> ""
         }
     }
+
+    fun mimeType(codec: String): String = when (codec.lowercase(Locale.ROOT)) {
+        "flac" -> "audio/flac"
+        "mp3" -> "audio/mpeg"
+        "m4a" -> "audio/mp4"
+        "aac" -> "audio/aac"
+        "ogg" -> "audio/ogg"
+        "wav" -> "audio/x-wav"
+        else -> "audio/*"
+    }
+
+    fun extension(codec: String): String = when (codec.lowercase(Locale.ROOT)) {
+        "flac" -> "flac"
+        "mp3" -> "mp3"
+        "m4a" -> "m4a"
+        "aac" -> "aac"
+        "ogg" -> "ogg"
+        "wav" -> "wav"
+        else -> "bin"
+    }
+
     fun writeTags(audio: DecodedAudio, destination: File, cover: ByteArray = audio.cover) {
-        if (audio.codec == "flac") writeFlac(audio.file, destination, audio.tags, cover)
-        else writeMp3(audio.file, destination, audio.tags, cover)
+        when (audio.codec) {
+            "flac" -> writeFlac(audio.file, destination, audio.tags, cover)
+            "mp3" -> writeMp3(audio.file, destination, audio.tags, cover)
+            // m4a/aac/ogg/wav 暂不写标签，原样保存，至少保证能播。
+            else -> {
+                destination.parentFile?.mkdirs()
+                audio.file.copyTo(destination, overwrite = true)
+            }
+        }
     }
     private fun syncSafe(size: Int) = byteArrayOf(((size shr 21) and 127).toByte(), ((size shr 14) and 127).toByte(), ((size shr 7) and 127).toByte(), (size and 127).toByte())
     private fun writeMp3(input: File, output: File, tags: MusicTags, cover: ByteArray) {
@@ -156,4 +197,3 @@ object AudioFileTools {
         while (true) { val n = input.read(buffer); if (n < 0) break; output.write(buffer, 0, n) }
     }
 }
-

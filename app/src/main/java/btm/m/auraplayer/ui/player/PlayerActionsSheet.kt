@@ -70,7 +70,7 @@ internal fun PlayerActionsSheet(
     AuraActionSheet(
         show = show,
         onDismissRequest = dismiss,
-        dismissEnabled = !audioInfoOpen && !model.downloadBusy && !playlistOpen,
+        dismissEnabled = !audioInfoOpen && !playlistOpen,
         initiallyExpanded = true,
         contentPadding = PaddingValues(top = 20.dp, bottom = 12.dp),
         spaceShortContent = true,
@@ -97,9 +97,7 @@ internal fun PlayerActionsSheet(
                     }
                 }
                 if (song.cloud) {
-                    if (song.netease) {
-                        SongDownloadPreference(model, song, show, expressive = effectiveExpressive)
-                    }
+                    SongDownloadPreference(model, song, show, expressive = effectiveExpressive)
                     // 摘要以实际播放档位为准；私有音源档位名通过 LX 档位表换算，解析完成前显示加载中。
                     val (actualQuality, rawActualLevel) = model.actualStreamQuality()
                     val current = actualQuality?.let { quality -> levels.firstOrNull { it.quality == quality } }

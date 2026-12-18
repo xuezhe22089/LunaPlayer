@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.data.AudioSourceRoutingMode
+import btm.m.auraplayer.data.LxQualities
 import btm.m.auraplayer.data.LxQuality
 import btm.m.auraplayer.data.ResolvedAudioChannel
 import btm.m.auraplayer.data.isBodian
@@ -93,17 +94,73 @@ internal fun QualityManagementPage(
                 val actualLevel = actualQuality
                 val downgraded = requestedLevel != null && actualLevel != null &&
                     StreamQuality.entries.indexOf(requestedLevel) > StreamQuality.entries.indexOf(actualLevel)
+                val localDownload = model.localDownloadForCurrent()
                 Text(
                     buildString {
-                        append(sourceLabel).append(" · ").append(qualityLabel)
-                        codecText?.let { append(" · ").append(it) }
-                        bitrateText?.let { append(" · ").append(it) }
-                        if (downgraded) append(" · ").append(tr("quality_downgraded", "已降级"))
-                        if (model.manualQualityActive) append(" · ").append(tr("quality_manual", "手动选择"))
+                        if (localDownload != null) {
+                            val localQualityLabel = StreamQuality.entries.firstOrNull { it.level == localDownload.quality }
+                                ?.let(::quickOrFullLabel)
+                                ?: btm.m.auraplayer.data.LxQualities.of(localDownload.quality).label
+                            append(localQualityLabel)
+                            val localCodec = localDownload.codec.takeIf { it.isNotBlank() }?.uppercase()
+                                ?: codecText
+                            localCodec?.let { append(" · ").append(it) }
+                            bitrateText?.let { append(" · ").append(it) }
+                            append(" · ").append(tr("local_audio", "本地音频"))
+                        } else {
+                            append(sourceLabel).append(" · ").append(qualityLabel)
+                            codecText?.let { append(" · ").append(it) }
+                            bitrateText?.let { append(" · ").append(it) }
+                            if (downgraded) append(" · ").append(tr("quality_downgraded", "已降级"))
+                            if (model.manualQualityActive) append(" · ").append(tr("quality_manual", "手动选择"))
+                        }
                     },
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.primary,
                 )
+            }
+        }
+
+        val probeItems = model.qualityProbeRows.map { row ->
+            QualityRowData(
+                title = buildString {
+                    if (row.best) append("★ ")
+                    append(row.sourceName).append(" · ").append(row.requestedLabel)
+                },
+                summary = buildString {
+                    if (row.pending) {
+                        append(tr("quality_probe_pending", "检测中…"))
+                    } else if (!row.ok) {
+                        append(row.error.ifBlank { tr("quality_probe_failed", "检测失败") })
+                    } else {
+                        val actual = row.actualLevel.takeIf { it.isNotBlank() }
+                            ?.let(::probeLevelLabelOf) ?: row.requestedLabel
+                        append(tr("quality_probe_actual", "实测 ")).append(actual)
+                        if (row.codec.isNotBlank()) append(" · ").append(row.codec)
+                        if (row.bitrate > 0) append(" · ").append(row.bitrate / 1000).append(" kbps")
+                        if (row.isTrial) append(" · ").append(tr("quality_probe_trial", "试听片段"))
+                    }
+                    if (row.elapsedMs > 0) append(" · ").append(row.elapsedMs).append(" ms")
+                },
+                selected = model.selectedProbeKey == row.key,
+                enabled = !row.pending && (
+                    (row.channel == ResolvedAudioChannel.OFFICIAL && mode != AudioSourceRoutingMode.PRIVATE_ONLY) ||
+                        (row.channel == ResolvedAudioChannel.PRIVATE && mode != AudioSourceRoutingMode.OFFICIAL_ONLY)
+                    ),
+                onClick = { model.selectQualityProbeRow(row) },
+            )
+        }
+        SheetActionCard(expressive) {
+            SheetActionRow(
+                icon = MiuixIcons.Symbol.AppRecording.toImageVector(),
+                title = tr("quality_probe_action", "检测全部音源"),
+                summary = if (model.qualityProbeLoading) tr("quality_probe_running", "正在检测全部音源…")
+                else tr("quality_probe_hint", "实测格式、码率、耗时，标出最佳音源"),
+                expressive = expressive,
+                onClick = { if (!model.qualityProbeLoading) model.probeQualitySources() },
+            )
+            probeItems.forEach { item ->
+                QualityRow(item.title, item.summary, item.selected, item.enabled, item.onClick)
             }
         }
 
@@ -314,6 +371,11 @@ private fun quickOrFullLabel(value: StreamQuality): String = when (value) {
     StreamQuality.HIGH -> tr("quality_quick_high", "极高 320k")
     StreamQuality.LOSSLESS -> tr("quality_quick_lossless", "无损 FLAC")
     else -> qualityName(value)
+}
+
+private fun probeLevelLabelOf(level: String): String {
+    StreamQuality.entries.firstOrNull { it.level == level }?.let { return quickOrFullLabel(it) }
+    return LxQualities.of(level).label
 }
 
 private fun cloudDetail(cloud: CloudQuality, durationMs: Long): String {

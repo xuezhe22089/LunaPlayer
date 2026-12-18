@@ -291,7 +291,12 @@ class PlaybackService : MediaSessionService() {
                 spec
             }
         }
-        val source = DefaultDataSource.Factory(this, cloudSource)
+        val source = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, cloudSource)) { spec ->
+            val localUri = if (spec.uri.scheme == "aura") {
+                btm.m.auraplayer.download.MusicDownloads.localDownloadForAuraUri(this, spec.uri)
+            } else null
+            if (localUri != null) spec.withUri(Uri.parse(localUri)) else spec
+        }
         val mediaSourceFactory = DefaultMediaSourceFactory(source, AuraExtractorsFactory())
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 30_000, 1_500, 3_000)

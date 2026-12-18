@@ -110,6 +110,7 @@ data class DownloadSource(
     val quality: StreamQuality,
     val headers: Map<String, String> = emptyMap(),
     val sourceName: String = "",
+    val channel: String = "",
 )
 object PlaybackStreams {
     val records = java.util.concurrent.ConcurrentHashMap<Long, StreamInfo>()

@@ -67,7 +67,7 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
         contentPadding = PaddingValues(top = 20.dp, bottom = 12.dp),
         spaceShortContent = true,
         containerColor = expressive?.surfaceContainerLow ?: Color.Unspecified,
-        dismissEnabled = !model.downloadBusy && !playlistOpen && !audioInfoOpen && !blockConfirmOpen,
+        dismissEnabled = !playlistOpen && !audioInfoOpen && !blockConfirmOpen,
         enableDropdownNavigation = true,
         compactControls = true,
     ) {
@@ -83,7 +83,7 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                 )
             }
             SheetActionCard(expressive) {
-                if (song.netease) SongDownloadPreference(model, song, show, expressive = expressive)
+                if (song.cloud) SongDownloadPreference(model, song, show, expressive = expressive)
                 SheetActionRow(MiuixIcons.Symbol.Layers.toImageVector(), tr("play_next", "下一首播放"),
                     expressive = expressive) { model.enqueueNext(song); dismiss() }
                 SheetActionRow(MiuixIcons.Symbol.Playlist.toImageVector(), tr("add_to_queue", "添加到播放队列"),

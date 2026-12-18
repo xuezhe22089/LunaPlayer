@@ -64,6 +64,13 @@ internal class LxRuntime(context: Context?) : LxScriptEngine {
 
     private var js: QuickJs? = null
     private var inited: String? = null
+
+    /**
+     * 正在执行脚本初始化。部分聚合源在 send(inited) 之后还会注册 60 秒级心跳定时器，
+     * 阻塞式 sleep 会把初始化拖到 40 秒求值超时，这里在初始化阶段放弃长定时器。
+     */
+    @Volatile
+    private var loading = false
     private val httpClient: OkHttpClient = CloudHttpClient.media
 
     private val deadHosts = ConcurrentHashMap<String, Long>()
@@ -116,6 +123,7 @@ internal class LxRuntime(context: Context?) : LxScriptEngine {
                 .put("homepage", source.homepage)
                 .put("rawScript", scriptBody)
             try {
+                loading = true
                 runBlocking {
                     instance.evaluate<Any?>(HOST_JS, "lx_host.js")
                     instance.evaluate<Any?>("__auraSetScriptInfo(${quote(info.toString())});", "lx_info.js")
@@ -129,6 +137,7 @@ internal class LxRuntime(context: Context?) : LxScriptEngine {
                 close()
                 throw LxException(t.message ?: "${source.name} 载入失败", source.name)
             } finally {
+                loading = false
                 cancelAllTimers()
             }
             val raw = inited
@@ -266,6 +275,8 @@ internal class LxRuntime(context: Context?) : LxScriptEngine {
                 val delayMs = (args.getOrNull(1)?.toString()?.toDoubleOrNull()?.toLong() ?: 0L)
                     .coerceIn(0L, MAX_TIMER_DELAY_MS)
                 if (delayMs <= 0L) return@asyncFunction true
+                // 初始化阶段：已经拿到 inited，或定时器本身是长周期心跳，都不再阻塞脚本求值。
+                if (loading && (inited != null || delayMs > 5_000L)) return@asyncFunction false
                 val gate = CompletableDeferred<Boolean>()
                 activeTimers[timerId] = gate
                 try {

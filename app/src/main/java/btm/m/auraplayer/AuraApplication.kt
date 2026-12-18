@@ -138,7 +138,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         hyperIslandLyrics = HyperIslandLyricsSettings(this)
         lyriconProviderController = btm.m.auraplayer.playback.LyriconProviderController(this)
         hyperIslandLyricsController = btm.m.auraplayer.playback.HyperIslandLyricsController(this, hyperIslandLyrics)
-        btm.m.auraplayer.download.MusicDownloads.resume(this)
+        btm.m.auraplayer.download.MusicDownloads.resumePending(this)
         if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {
             btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(this)
         }

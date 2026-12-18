@@ -22,3 +22,5 @@ server/*.log
 *.aab
 *.idsig
 /dist/
+
+build_luna_push.log

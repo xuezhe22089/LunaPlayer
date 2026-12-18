@@ -9,28 +9,44 @@ import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.data.CloudCacheCategory
 import btm.m.auraplayer.data.CloudCacheStore
+import btm.m.auraplayer.download.MusicDownloads
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.*
 
 @Composable
-internal fun CloudCachePreference(model: AuraViewModel) {
+internal fun CloudCachePreference(model: AuraViewModel, onOpenDownloads: () -> Unit = {}) {
     val context = LocalContext.current
     val store = remember(model) { CloudCacheStore(model.app, model.app.api) }
     val scope = rememberCoroutineScope()
     var sizes by remember { mutableStateOf<Map<CloudCacheCategory, Long>?>(null) }
+    var downloadedSummary by remember { mutableStateOf(0 to 0L) }
     var visible by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(CloudCacheCategory.entries.toSet()) }
     fun size(bytes: Long) = Formatter.formatFileSize(context, bytes)
     LaunchedEffect(store, visible) {
-        while (true) { sizes = store.sizes(); delay(5000) }
+        while (true) {
+            val (cacheSizes, downloads) = withContext(Dispatchers.IO) {
+                store.sizes() to MusicDownloads.completedSummary(context)
+            }
+            sizes = cacheSizes
+            downloadedSummary = downloads
+            delay(5000)
+        }
     }
     Preference(tr("cache", "缓存"), sizes?.values?.sum()?.let(::size) ?: tr("cache_calculating", "正在计算…")) {
         selected = CloudCacheCategory.entries.toSet(); failed = false; visible = true
     }
+    Preference(
+        title = tr("downloaded_music", "已下载的音乐"),
+        summary = "${downloadedSummary.first} ${tr("songs_unit", "首")} · ${size(downloadedSummary.second)}",
+        onClick = onOpenDownloads,
+    )
     WindowDialog(visible, title = tr("clear_cache", "清理缓存"),
         summary = tr("cache_total", "当前缓存总大小") + "：" + (sizes?.values?.sum()?.let(::size) ?: tr("cache_calculating", "正在计算…")),
         dismissEnabled = !clearing, onDismissRequest = { visible = false }) {

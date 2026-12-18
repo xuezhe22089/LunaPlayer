@@ -19,9 +19,11 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_MEDIA_PLAYER = "btm.m.auraplayer.OPEN_PLAYER"
         const val ACTION_FLOATING_LYRICS_SETTINGS = "btm.m.auraplayer.OPEN_FLOATING_LYRICS_SETTINGS"
+        const val ACTION_DOWNLOAD_MANAGER = "btm.m.auraplayer.OPEN_DOWNLOAD_MANAGER"
     }
     var mediaPlayerRequest by mutableIntStateOf(0); private set
     var floatingLyricsSettingsRequest by mutableIntStateOf(0); private set
+    var downloadManagerRequest by mutableIntStateOf(0); private set
     private val model by viewModels<AuraViewModel>()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +35,7 @@ class MainActivity : ComponentActivity() {
         }
         mediaPlayerRequest = savedInstanceState?.getInt("mediaPlayerRequest", 0) ?: 0
         floatingLyricsSettingsRequest = savedInstanceState?.getInt("floatingLyricsSettingsRequest", 0) ?: 0
+        downloadManagerRequest = savedInstanceState?.getInt("downloadManagerRequest", 0) ?: 0
         if (savedInstanceState == null) acceptMediaIntent(intent)
         maybeRunLxSelfTest(intent)
         setContent {
@@ -113,6 +116,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("mediaPlayerRequest", mediaPlayerRequest)
         outState.putInt("floatingLyricsSettingsRequest", floatingLyricsSettingsRequest)
+        outState.putInt("downloadManagerRequest", downloadManagerRequest)
         super.onSaveInstanceState(outState)
     }
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -144,6 +148,7 @@ class MainActivity : ComponentActivity() {
         when (intent?.action) {
             ACTION_MEDIA_PLAYER -> mediaPlayerRequest++
             ACTION_FLOATING_LYRICS_SETTINGS -> floatingLyricsSettingsRequest++
+            ACTION_DOWNLOAD_MANAGER -> downloadManagerRequest++
         }
     }
 }

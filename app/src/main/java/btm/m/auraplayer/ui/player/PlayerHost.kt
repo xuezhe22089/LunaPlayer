@@ -871,6 +871,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                 expressive = expressive,
                 oneUi = oneUi,
                 backdrop = backdrop,
+                miuixBackdrop = miuixBackdrop,
+                menuTint = menuTint,
                 active = active,
                 lyricsOpen = lyricsOpen,
                 queueOpen = queueOpen,
@@ -1706,6 +1708,8 @@ private fun FullPlayerChromeAndLyricsLayer(
     expressive: PlayerExpressiveColors?,
     oneUi: PlayerOneUiColors?,
     backdrop: Backdrop,
+    miuixBackdrop: MiuixBackdrop,
+    menuTint: Color,
     active: Boolean,
     lyricsOpen: Boolean,
     queueOpen: Boolean,
@@ -1840,6 +1844,9 @@ private fun FullPlayerChromeAndLyricsLayer(
                         oneUi = oneUi,
                         scale = lScale.coerceIn(0.80f, 1.0f),
                         rowHeight = (74.dp * lScale).coerceIn(54.dp, 82.dp),
+                        glassTransport = appearance.transportGlass,
+                        miuixBackdrop = miuixBackdrop,
+                        menuTint = menuTint,
                     )
                     Spacer(Modifier.weight(1f))
                     if (appearance.showVolume) {
@@ -1908,6 +1915,9 @@ private fun FullPlayerChromeAndLyricsLayer(
                         oneUi = oneUi,
                         scale = if (tabletControls != null) .84f else clScale.coerceIn(0.72f, 0.88f),
                         rowHeight = if (tabletControls != null) TabletPlayerTransportHeight else (58.dp * clScale).coerceIn(46.dp, 64.dp),
+                        glassTransport = appearance.transportGlass,
+                        miuixBackdrop = miuixBackdrop,
+                        menuTint = menuTint,
                     )
                     if (showLeftVolume) {
                         if (tabletControls == null) Spacer(Modifier.weight(0.6f))
@@ -1984,6 +1994,9 @@ private fun FullPlayerChromeAndLyricsLayer(
                         oneUi = oneUi,
                         scale = m.portraitControlsScale,
                         rowHeight = m.controlSize(64.dp * m.portraitControlsScale, 100.dp * m.compactScale),
+                        glassTransport = appearance.transportGlass,
+                        miuixBackdrop = miuixBackdrop,
+                        menuTint = menuTint,
                     )
                     Spacer(Modifier.weight(1f))
                     if (appearance.showVolume) {
@@ -2685,7 +2698,13 @@ internal fun PlayerProgressSection(
             // 角标以实际播放档位为准：解码器读到的编码和码率优先，其次解析结果，都没有时显示等待解析。
             // 私有音源的档位名（128k、320k、flac 等）通过 LX 档位表换算成显示文字，表里没有的原样显示。
             val (actualQuality, rawActualLevel) = model.actualStreamQuality()
-            val qualityBadge = actualQuality?.let { qualityName(it, song.isQq) }
+            val localDownload = model.localDownloadForCurrent()
+            val qualityBadge = localDownload?.let { local ->
+                val label = StreamQuality.entries.firstOrNull { it.level == local.quality }
+                    ?.let { qualityName(it, song.isQq) }
+                    ?: btm.m.auraplayer.data.LxQualities.of(local.quality).label
+                "$label · ${tr("local_audio", "本地音频")}"
+            } ?: actualQuality?.let { qualityName(it, song.isQq) }
                 ?: rawActualLevel?.let { btm.m.auraplayer.data.LxQualities.of(it).label }
                 ?: tr("quality_waiting", "等待解析")
             val usbStatus by model.app.effects.usbStatus.collectAsState()
@@ -2777,6 +2796,9 @@ private fun PlayerTransportSection(
     oneUi: PlayerOneUiColors?,
     scale: Float,
     rowHeight: Dp,
+    glassTransport: Boolean,
+    miuixBackdrop: MiuixBackdrop,
+    menuTint: Color,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -2842,7 +2864,11 @@ private fun PlayerTransportSection(
             )
         } else {
             val ink = LocalPlayerSurfaceStyle.current.activeInk
-            PlayerButton(R.drawable.ic_player_previous, tr("previous_track", "上一首"), ink, 48.dp * scale, 76.dp * scale, model::previous)
+            val glassBackdrop = if (glassTransport) miuixBackdrop else null
+            PlayerButton(
+                R.drawable.ic_player_previous, tr("previous_track", "上一首"), ink, 48.dp * scale, 76.dp * scale, model::previous,
+                materialBackdrop = glassBackdrop, materialTint = menuTint, materialSize = 66.dp * scale,
+            )
             PlayerButton(
                 if (model.playbackRequested) R.drawable.ic_player_pause else R.drawable.ic_player_play,
                 if (model.playbackRequested) tr("pause", "暂停") else tr("play", "播放"),
@@ -2850,8 +2876,12 @@ private fun PlayerTransportSection(
                 60.dp * .88f * scale,
                 96.dp * scale,
                 model::togglePlayback,
+                materialBackdrop = glassBackdrop, materialTint = menuTint, materialSize = 80.dp * scale,
             )
-            PlayerButton(R.drawable.ic_player_next, tr("next_track", "下一首"), ink, 48.dp * scale, 76.dp * scale, model::next)
+            PlayerButton(
+                R.drawable.ic_player_next, tr("next_track", "下一首"), ink, 48.dp * scale, 76.dp * scale, model::next,
+                materialBackdrop = glassBackdrop, materialTint = menuTint, materialSize = 66.dp * scale,
+            )
         }
     }
 }
@@ -3835,10 +3865,21 @@ private fun Modifier.playerSurfaceClick(onClick: () -> Unit, shape: Shape = Rect
 internal fun PlayerButton(
     icon: Int, label: String, color: Color, iconSize: Dp, touchSize: Dp,
     onClick: () -> Unit, enabled: Boolean = true,
+    materialBackdrop: MiuixBackdrop? = null, materialTint: Color = Color.Transparent,
+    materialSize: Dp = touchSize,
 ) {
     Box(Modifier.size(touchSize).clip(RoundedCornerShape(50)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        Image(painterResource(icon), null, Modifier.size(iconSize * PlayerIconScale), colorFilter = ColorFilter.tint(color))
+        if (materialBackdrop != null) {
+            Box(
+                Modifier.size(materialSize).playerMenuMaterial(materialBackdrop, materialTint, 50.dp).clip(CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(painterResource(icon), null, Modifier.size(iconSize * PlayerIconScale), colorFilter = ColorFilter.tint(color))
+            }
+        } else {
+            Image(painterResource(icon), null, Modifier.size(iconSize * PlayerIconScale), colorFilter = ColorFilter.tint(color))
+        }
     }
 }
 

@@ -250,6 +250,17 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
             }
         }
     }
+    val downloadManagerRequest = mainActivity.downloadManagerRequest
+    var handledDownloadManagerRequest by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(downloadManagerRequest) {
+        if (downloadManagerRequest > handledDownloadManagerRequest) {
+            handledDownloadManagerRequest = downloadManagerRequest
+            playerOpen = false
+            if (pages.lastOrNull() != "download_manager") {
+                pages.add("download_manager")
+            }
+        }
+    }
     var songActions by remember { mutableStateOf<SongActionRequest?>(null) }
     var songActionsOpen by remember { mutableStateOf(false) }
     var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(AppUpdateManager.startupUpdatePending) }
@@ -1199,6 +1210,8 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
         "cloud_report" -> tr("listening_report", "听歌报告")
         "cloud_purchased", "qq_purchased" -> tr("purchased_music", "已购")
         "downloads" -> tr("downloaded_music", "已下载的音乐")
+        "download_manager" -> tr("download_manager", "下载管理")
+        "download_settings" -> tr("download_settings", "下载设置")
         "audio_effects" -> tr("audio_effects", "音效")
         "effect_library" -> tr("preset_library", "预设库")
         "effect_custom" -> tr("custom", "自定义")
@@ -1465,7 +1478,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                     showDownload = showDownload,
                     downloadEnabled = downloadEnabled,
                     showDelete = showDelete,
-                    busy = playlistDeleting || model.downloadBusy,
+                    busy = playlistDeleting,
                     bottomPadding = playlistToolbarBottomPadding,
                     onSelectAll = {
                         val allKeys = playlistDisplayedTracks.mapTo(linkedSetOf()) { it.key }
@@ -1696,14 +1709,19 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                         show = playlistDownloadSheetOpen,
                         dismiss = { playlistDownloadSheetOpen = false },
                         onDismissFinished = { if (!playlistDownloadSheetOpen) playlistDownloadSheetMounted = false },
+                        onStarted = {
+                            playlistDownloadSheetOpen = false
+                            closePlaylistSelection()
+                        },
                         onComplete = { succeeded, failed ->
-                            val message = when {
-                                succeeded > 0 && failed == 0 -> tr("batch_download_started", "已开始下载 %d 首歌曲").format(succeeded)
-                                succeeded > 0 && failed > 0 -> tr("batch_download_partial", "已开始下载 %d 首，%d 首失败").format(succeeded, failed)
-                                else -> tr("download_unavailable", "下载失败，此音质可能需要会员或购买，请选择其他音质重试")
+                            if (succeeded > 0 || failed > 0) {
+                                val message = when {
+                                    succeeded > 0 && failed == 0 -> tr("batch_download_started", "已开始下载 %d 首歌曲").format(succeeded)
+                                    succeeded > 0 && failed > 0 -> tr("batch_download_partial", "已开始下载 %d 首，%d 首失败").format(succeeded, failed)
+                                    else -> tr("download_prepare_failed", "下载准备失败，可在下载管理中重试")
+                                }
+                                Toast.makeText(detailContext, message, Toast.LENGTH_SHORT).show()
                             }
-                            Toast.makeText(detailContext, message, Toast.LENGTH_SHORT).show()
-                            if (succeeded > 0) closePlaylistSelection()
                         },
                     )
                 }
@@ -1794,6 +1812,8 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
             "cloud_purchased" -> CloudPurchasedPage(model, contentPadding, purchasedTab, isQq = false)
             "qq_purchased" -> CloudPurchasedPage(model, contentPadding, qqPurchasedTab, isQq = true)
             "downloads" -> DownloadedMusicPage(model, contentPadding)
+            "download_manager" -> DownloadManagerPage(model, contentPadding)
+            "download_settings" -> DownloadSettingsPage(model, contentPadding)
             "audio_effects" -> AudioEffectsPage(contentPadding, isActive, open)
             "effect_library" -> PresetLibraryPage(contentPadding, presetTab, open)
             "effect_custom" -> CustomEffectsPage(contentPadding)

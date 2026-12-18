@@ -244,6 +244,7 @@ internal fun BatchDownloadQualitySheet(
     dismiss: () -> Unit,
     onDismissFinished: () -> Unit,
     onComplete: (succeeded: Int, failed: Int) -> Unit,
+    onStarted: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val foreground = sheetForeground()
@@ -258,6 +259,18 @@ internal fun BatchDownloadQualitySheet(
     var loading by remember(singleSong?.key) { mutableStateOf(singleSong != null) }
     var failed by remember(singleSong?.key) { mutableStateOf(false) }
     var retry by remember(singleSong?.key) { mutableIntStateOf(0) }
+    var pendingQuality by remember(show) { mutableStateOf<StreamQuality?>(null) }
+    val existingLocalCount = remember(downloadableSongs, show) {
+        downloadableSongs.count { MusicDownloads.findLocal(context, it) != null }
+    }
+    val startDownload: (StreamQuality) -> Unit = { quality ->
+        // 选完音质立刻收起面板并退出多选，源解析和入队全部留在后台。
+        onStarted()
+        model.enqueueDownloads(downloadableSongs, quality) { ok, fail, _ -> onComplete(ok, fail) }
+    }
+    val pickQuality: (StreamQuality) -> Unit = { quality ->
+        if (existingLocalCount > 0) pendingQuality = quality else startDownload(quality)
+    }
 
     LaunchedEffect(show, singleSong?.key, retry) {
         val target = singleSong ?: run {
@@ -285,10 +298,10 @@ internal fun BatchDownloadQualitySheet(
         contentPadding = PaddingValues(top = 20.dp, bottom = 12.dp),
         spaceShortContent = true,
         title = tr("select_quality", "选择音质"),
-        onDismissRequest = { if (!model.downloadBusy) dismiss() },
+        onDismissRequest = { dismiss() },
         onDismissFinished = onDismissFinished,
         containerColor = expressive?.surfaceContainerLow ?: Color.Unspecified,
-        dismissEnabled = !model.downloadBusy,
+        dismissEnabled = true,
     ) {
         Column(
             Modifier
@@ -326,14 +339,10 @@ internal fun BatchDownloadQualitySheet(
                         BatchQualityOptionRow(
                             title = label,
                             selected = quality == model.neteaseQuality,
-                            enabled = !model.downloadBusy,
+                            enabled = true,
                             expressive = expressive,
-                        ) {
-                            model.downloadSongs(downloadableSongs, quality) { ok, fail ->
-                                onComplete(ok, fail)
-                                dismiss()
-                            }
-                        }
+                            onClick = { pickQuality(quality) },
+                        )
                     }
                 }
             } else if (singleSong != null) {
@@ -350,7 +359,7 @@ internal fun BatchDownloadQualitySheet(
                             SheetActionRow(
                                 icon = MiuixIcons.Symbol.Refresh.toImageVector(),
                                 title = tr("quality_retry", "获取音质失败，点击重试"),
-                                enabled = !model.downloadBusy,
+                                enabled = true,
                                 expressive = expressive,
                                 onClick = { retry++ },
                             )
@@ -367,14 +376,10 @@ internal fun BatchDownloadQualitySheet(
                                 BatchQualityOptionRow(
                                     title = label,
                                     selected = option.quality == model.neteaseQuality,
-                                    enabled = !model.downloadBusy,
+                                    enabled = true,
                                     expressive = expressive,
-                                ) {
-                                    model.downloadSongs(downloadableSongs, option.quality) { ok, fail ->
-                                        onComplete(ok, fail)
-                                        dismiss()
-                                    }
-                                }
+                                    onClick = { pickQuality(option.quality) },
+                                )
                             }
                         }
                     }
@@ -386,23 +391,25 @@ internal fun BatchDownloadQualitySheet(
                         BatchQualityOptionRow(
                             title = qualityName(quality),
                             selected = quality == model.neteaseQuality,
-                            enabled = !model.downloadBusy,
+                            enabled = true,
                             expressive = expressive,
-                        ) {
-                            model.downloadSongs(downloadableSongs, quality) { ok, fail ->
-                                onComplete(ok, fail)
-                                dismiss()
-                            }
-                        }
+                            onClick = { pickQuality(quality) },
+                        )
                     }
                 }
             }
-            if (model.downloadBusy) {
-                Text(
-                    text = tr("preparing_download", "正在准备…"),
-                    color = expressive?.secondaryInk ?: foreground.copy(alpha = .72f),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            val pending = pendingQuality
+            if (pending != null) {
+                AuraConfirmationDialog(
+                    show = true,
+                    title = tr("replace_download_title", "已有本地文件"),
+                    summary = "${tr("replace_download_summary_multi", "所选歌曲中有")} $existingLocalCount ${tr("replace_download_summary_multi_suffix", "首已下载，继续下载会替换原文件，只保留最新一份。")}",
+                    confirmLabel = tr("continue_download", "继续下载"),
+                    onDismissRequest = { pendingQuality = null },
+                    onConfirm = {
+                        pendingQuality = null
+                        startDownload(pending)
+                    },
                 )
             }
         }

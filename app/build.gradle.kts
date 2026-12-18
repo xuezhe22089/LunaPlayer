@@ -35,7 +35,7 @@ fun versionDatePrefix(date: LocalDate = LocalDate.now()): Int = date.format(vers
 // 日期每加一天，后两位必须归零（例：26121511 的下一天是 26121600，不是 26121612）；
 // 同一天再次打包才 +1。更新版本请运行 .\gradlew.bat bumpVersion。
 // release 构建会校验日期前缀，日期不对会直接失败并提示这条规则。
-val versionCodeBase = 26121601
+val versionCodeBase = 26121807
 val todayVersionPrefix = versionDatePrefix(buildDateValue)
 if (versionCodeBase / 100 != todayVersionPrefix) {
     logger.warn(

@@ -103,6 +103,11 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                         SwitchPreference(tr("player_glass_effect", "玻璃效果"), checked = state.fullscreenGlass) { value -> store.update { it.copy(fullscreenGlass = value) } }
                     }
                 }
+                SwitchPreference(
+                    title = tr("player_transport_material", "播放器按键材质"),
+                    summary = tr("player_transport_material_summary", "开启后，播放、上一首、下一首按钮使用与右上角更多按钮相同的玻璃材质"),
+                    checked = state.transportGlass,
+                ) { value -> store.update { it.copy(transportGlass = value) } }
                 transition.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)),
                     exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
                     Box(Modifier.blur(blur.dp)) {
