@@ -42,6 +42,10 @@ const val DOWNLOAD_STATUS_FAILED = "failed"
 private const val ENGINE_VERSION = 2
 private const val MAX_RETRY_ATTEMPTS = 3
 private const val MIN_FREE_BYTES = 64L * 1024 * 1024
+/** 发布峰值估算：.part、写标签后的完整副本、写入 MediaStore 时的输出副本同时存在，按 3 份计算。 */
+private const val STORAGE_PEAK_COPIES = 3
+/** 活动任务记录的读改写锁：进度、状态、暂停、取消都从这里过。 */
+private val recordLock = Any()
 private const val COVER_MAX_BYTES = 8 * 1024 * 1024
 
 /** 加密容器阶段：无损档与降级 320k 档。 */
@@ -388,25 +392,29 @@ object MusicDownloads {
             put("lxPlatform", song.lxPlatform); put("lxRemoteId", song.lxRemoteId)
         }
         // 同一首歌只保留最新下载的一份，新文件校验通过后再删除旧文件。
+        // 与本次写入 URI 相同的记录不参与删除（崩溃恢复时当前 URI 就是刚恢复出来的成品）。
         val existing = completedRecords(context)
         val duplicates = existing.filter { record ->
-            record.prefsKey == song.key || record.songKey == song.key ||
-                (record.songKey.isBlank() && record.song.id == song.id &&
-                    normalizeText(record.song.title) == normalizeText(song.title) &&
-                    normalizeText(record.song.artist) == normalizeText(song.artist))
+            record.uri != publishedUri && (
+                record.prefsKey == song.key || record.songKey == song.key ||
+                    (record.songKey.isBlank() && record.song.id == song.id &&
+                        normalizeText(record.song.title) == normalizeText(song.title) &&
+                        normalizeText(record.song.artist) == normalizeText(song.artist))
+                )
         }
+        val sameUriOldKeys = existing.filter { it.uri == publishedUri && it.prefsKey != song.key }.map { it.prefsKey }
         duplicates.forEach {
             sizeCache.remove(it.uri)
             deleteRecordFile(context, it.uri)
             deleteLyricsFile(context, it.lyricsUri)
         }
         val editor = store.edit()
-        duplicates.forEach { editor.remove(it.prefsKey) }
+        (duplicates.map { it.prefsKey } + sameUriOldKeys).forEach { editor.remove(it) }
         editor.putString(song.key, value.toString())
         if (editor.commit()) {
             applyCompletedMutation(
                 context = context,
-                removeKeys = duplicates.mapTo(HashSet()) { it.prefsKey },
+                removeKeys = (duplicates.map { it.prefsKey } + sameUriOldKeys).toHashSet(),
                 added = parseCompletedRecord(song.key, value.toString()),
             )
         } else {
@@ -487,39 +495,60 @@ object MusicDownloads {
         prefs(context).getString("$id", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     internal fun save(context: Context, id: Long, value: JSONObject) {
-        check(prefs(context).edit().putString("$id", value.toString()).commit()) { "DOWNLOAD_SAVE_FAILED" }
+        synchronized(recordLock) {
+            check(prefs(context).edit().putString("$id", value.toString()).commit()) { "DOWNLOAD_SAVE_FAILED" }
+        }
     }
 
-    internal fun updateStatus(context: Context, id: Long, status: String, error: String = "") {
-        val info = record(context, id) ?: return
-        info.put("status", status)
-        info.put("error", error)
-        if (status != DOWNLOAD_STATUS_DOWNLOADING) info.put("speedBytesPerSecond", 0L)
-        if (status == DOWNLOAD_STATUS_PAUSED || status == DOWNLOAD_STATUS_QUEUED) {
-            info.put("nextAttemptAt", 0L)
+    /**
+     * 活动任务的读-改-写在同一把锁里完成，写入前确认记录仍然存在，
+     * 避免进度线程用旧快照覆盖取消、暂停，或把已删除的取消任务写回来。
+     */
+    private inline fun mutate(context: Context, id: Long, block: (JSONObject) -> Unit): JSONObject? =
+        synchronized(recordLock) {
+            val info = record(context, id) ?: return null
+            block(info)
+            prefs(context).edit().putString("$id", info.toString()).commit()
+            info
         }
-        info.put("updatedAt", System.currentTimeMillis())
-        prefs(context).edit().putString("$id", info.toString()).commit()
+
+    private fun mutateIfExists(context: Context, id: Long, block: (JSONObject) -> Unit): Boolean =
+        synchronized(recordLock) {
+            val info = record(context, id) ?: return false
+            block(info)
+            prefs(context).edit().putString("$id", info.toString()).commit()
+        }
+
+    internal fun updateStatus(context: Context, id: Long, status: String, error: String = "") {
+        mutate(context, id) { info ->
+            info.put("status", status)
+            info.put("error", error)
+            if (status != DOWNLOAD_STATUS_DOWNLOADING) info.put("speedBytesPerSecond", 0L)
+            if (status == DOWNLOAD_STATUS_PAUSED || status == DOWNLOAD_STATUS_QUEUED) {
+                info.put("nextAttemptAt", 0L)
+            }
+            info.put("updatedAt", System.currentTimeMillis())
+        }
     }
 
     internal fun updateProgress(context: Context, id: Long, downloaded: Long, total: Long, speedBytesPerSecond: Long) {
-        val info = record(context, id) ?: return
-        info.put("bytesDownloaded", downloaded.coerceAtLeast(0L))
-            .put("totalBytes", total.coerceAtLeast(0L))
-            .put("speedBytesPerSecond", speedBytesPerSecond.coerceAtLeast(0L))
-            .put("updatedAt", System.currentTimeMillis())
-        prefs(context).edit().putString("$id", info.toString()).apply()
+        mutate(context, id) { info ->
+            info.put("bytesDownloaded", downloaded.coerceAtLeast(0L))
+                .put("totalBytes", total.coerceAtLeast(0L))
+                .put("speedBytesPerSecond", speedBytesPerSecond.coerceAtLeast(0L))
+                .put("updatedAt", System.currentTimeMillis())
+        }
     }
 
     private fun updateRetry(context: Context, id: Long, attempt: Int, nextAttemptAt: Long, error: String) {
-        val info = record(context, id) ?: return
-        info.put("status", DOWNLOAD_STATUS_QUEUED)
-            .put("attempt", attempt)
-            .put("nextAttemptAt", nextAttemptAt)
-            .put("error", error)
-            .put("speedBytesPerSecond", 0L)
-            .put("updatedAt", System.currentTimeMillis())
-        save(context, id, info)
+        mutate(context, id) { info ->
+            info.put("status", DOWNLOAD_STATUS_QUEUED)
+                .put("attempt", attempt)
+                .put("nextAttemptAt", nextAttemptAt)
+                .put("error", error)
+                .put("speedBytesPerSecond", 0L)
+                .put("updatedAt", System.currentTimeMillis())
+        }
     }
 
     /**
@@ -527,84 +556,93 @@ object MusicDownloads {
      * 只要临时文件完整就不再重新下载，直接重试发布。
      */
     internal fun markPartReady(context: Context, id: Long, ready: Boolean) {
-        val info = record(context, id) ?: return
-        info.put("partReady", ready)
-        save(context, id, info)
+        mutate(context, id) { info -> info.put("partReady", ready) }
     }
 
     internal fun updateSource(context: Context, id: Long, source: DownloadSource) {
-        val info = record(context, id) ?: return
         val headers = JSONObject().apply { source.headers.forEach { (key, value) -> put(key, value) } }
-        info.put("url", source.url)
-            .put("headers", headers.toString())
-            .put("sourceName", source.sourceName)
-            .put("channel", source.channel)
-            .put("codec", source.codec)
-            .put("quality", source.quality.level)
-            .put("partReady", false)
-            .put("status", DOWNLOAD_STATUS_QUEUED)
-            .put("error", "")
-            .put("nextAttemptAt", 0L)
-            .put("updatedAt", System.currentTimeMillis())
-        save(context, id, info)
+        mutate(context, id) { info ->
+            info.put("url", source.url)
+                .put("headers", headers.toString())
+                .put("sourceName", source.sourceName)
+                .put("channel", source.channel)
+                .put("codec", source.codec)
+                .put("quality", source.quality.level)
+                .put("partReady", false)
+                .put("status", DOWNLOAD_STATUS_QUEUED)
+                .put("error", "")
+                .put("nextAttemptAt", 0L)
+                .put("updatedAt", System.currentTimeMillis())
+        }
     }
 
     internal fun remove(context: Context, id: Long) {
-        prefs(context).edit().remove("$id").commit()
+        synchronized(recordLock) {
+            prefs(context).edit().remove("$id").commit()
+        }
     }
 
     fun pause(context: Context, id: Long) {
-        val info = record(context, id) ?: return
-        if (info.optString("status") == DOWNLOAD_STATUS_FAILED) return
-        DownloadCoordinator.markPaused(id)
-        DownloadCoordinator.cancelCall(id)
-        info.put("status", DOWNLOAD_STATUS_PAUSED)
-            .put("speedBytesPerSecond", 0L)
-            .put("updatedAt", System.currentTimeMillis())
-        save(context, id, info)
-        DownloadCoordinator.ensurePump(context)
+        var changed = false
+        synchronized(recordLock) {
+            val info = record(context, id) ?: return
+            if (info.optString("status") == DOWNLOAD_STATUS_FAILED) return
+            info.put("status", DOWNLOAD_STATUS_PAUSED)
+                .put("speedBytesPerSecond", 0L)
+                .put("updatedAt", System.currentTimeMillis())
+            changed = prefs(context).edit().putString("$id", info.toString()).commit()
+        }
+        if (changed) {
+            DownloadCoordinator.markPaused(id)
+            DownloadCoordinator.cancelCall(id)
+            DownloadCoordinator.ensurePump(context)
+        }
     }
 
     fun resume(context: Context, id: Long) {
-        val info = record(context, id) ?: return
-        if (info.optString("status") == DOWNLOAD_STATUS_FAILED) {
+        val status = synchronized(recordLock) { record(context, id)?.optString("status") } ?: return
+        if (status == DOWNLOAD_STATUS_FAILED) {
             retry(context, id)
             return
         }
+        mutateIfExists(context, id) { info ->
+            info.put("status", DOWNLOAD_STATUS_QUEUED)
+                .put("nextAttemptAt", 0L)
+                .put("error", "")
+                .put("updatedAt", System.currentTimeMillis())
+        }
         DownloadCoordinator.clearPaused(id)
         DownloadCoordinator.clearCancelled(id)
-        info.put("status", DOWNLOAD_STATUS_QUEUED)
-            .put("nextAttemptAt", 0L)
-            .put("error", "")
-            .put("updatedAt", System.currentTimeMillis())
-        save(context, id, info)
         DownloadCoordinator.ensurePump(context)
     }
 
     fun retry(context: Context, id: Long) {
-        val info = record(context, id) ?: return
+        // 加密容器失败后手动重试：清空换源记录与档位阶段，重新从原始档位、全部音源开始解析。
+        val changed = mutateIfExists(context, id) { info ->
+            info.put("status", DOWNLOAD_STATUS_QUEUED)
+                .put("attempt", 0)
+                .put("nextAttemptAt", 0L)
+                .put("error", "")
+                .put("speedBytesPerSecond", 0L)
+                .put("encryptedStage", "")
+                .put("encryptedMainQuality", "")
+                .put("encryptedTriedSources", "")
+                .put("encryptedTriedUrls", "")
+                .put("updatedAt", System.currentTimeMillis())
+        }
+        if (!changed) return
         DownloadCoordinator.clearCancelled(id)
         DownloadCoordinator.clearPaused(id)
-        // 加密容器失败后手动重试：清空换源记录与档位阶段，重新从原始档位、全部音源开始解析。
-        info.put("status", DOWNLOAD_STATUS_QUEUED)
-            .put("attempt", 0)
-            .put("nextAttemptAt", 0L)
-            .put("error", "")
-            .put("speedBytesPerSecond", 0L)
-            .put("encryptedStage", "")
-            .put("encryptedMainQuality", "")
-            .put("encryptedTriedSources", "")
-            .put("encryptedTriedUrls", "")
-            .put("updatedAt", System.currentTimeMillis())
-        save(context, id, info)
         DownloadCoordinator.ensurePump(context)
     }
 
     fun cancel(context: Context, id: Long) {
         DownloadCoordinator.markCancelled(id)
         DownloadCoordinator.cancelCall(id)
-        partFile(context, id).delete()
-        remove(context, id)
+        synchronized(recordLock) {
+            partFile(context, id).delete()
+            prefs(context).edit().remove("$id").commit()
+        }
     }
 
     /** 失败任务直接删记录；其它状态走取消，避免误删正在下载的进度。 */
@@ -619,32 +657,36 @@ object MusicDownloads {
     }
 
     fun pauseAll(context: Context) {
-        prefs(context).all.keys.mapNotNull(String::toLongOrNull).forEach { id ->
-            val info = record(context, id) ?: return@forEach
-            if (info.optString("status") !in ACTIVE_STATUSES) return@forEach
-            DownloadCoordinator.markPaused(id)
-            DownloadCoordinator.cancelCall(id)
-            info.put("status", DOWNLOAD_STATUS_PAUSED)
-                .put("speedBytesPerSecond", 0L)
-                .put("updatedAt", System.currentTimeMillis())
-            save(context, id, info)
+        synchronized(recordLock) {
+            prefs(context).all.keys.mapNotNull(String::toLongOrNull).forEach { id ->
+                val info = record(context, id) ?: return@forEach
+                if (info.optString("status") !in ACTIVE_STATUSES) return@forEach
+                DownloadCoordinator.markPaused(id)
+                DownloadCoordinator.cancelCall(id)
+                info.put("status", DOWNLOAD_STATUS_PAUSED)
+                    .put("speedBytesPerSecond", 0L)
+                    .put("updatedAt", System.currentTimeMillis())
+                prefs(context).edit().putString("$id", info.toString()).commit()
+            }
         }
         DownloadNotifications.cancelSummary(context)
         DownloadCoordinator.ensurePump(context)
     }
 
     fun resumeAll(context: Context) {
-        prefs(context).all.keys.mapNotNull(String::toLongOrNull).forEach { id ->
-            val info = record(context, id) ?: return@forEach
-            val status = info.optString("status")
-            if (status != DOWNLOAD_STATUS_PAUSED && status != DOWNLOAD_STATUS_WAITING_NETWORK) return@forEach
-            DownloadCoordinator.clearPaused(id)
-            DownloadCoordinator.clearCancelled(id)
-            info.put("status", DOWNLOAD_STATUS_QUEUED)
-                .put("nextAttemptAt", 0L)
-                .put("error", "")
-                .put("updatedAt", System.currentTimeMillis())
-            save(context, id, info)
+        synchronized(recordLock) {
+            prefs(context).all.keys.mapNotNull(String::toLongOrNull).forEach { id ->
+                val info = record(context, id) ?: return@forEach
+                val status = info.optString("status")
+                if (status != DOWNLOAD_STATUS_PAUSED && status != DOWNLOAD_STATUS_WAITING_NETWORK) return@forEach
+                DownloadCoordinator.clearPaused(id)
+                DownloadCoordinator.clearCancelled(id)
+                info.put("status", DOWNLOAD_STATUS_QUEUED)
+                    .put("nextAttemptAt", 0L)
+                    .put("error", "")
+                    .put("updatedAt", System.currentTimeMillis())
+                prefs(context).edit().putString("$id", info.toString()).commit()
+            }
         }
         DownloadCoordinator.ensurePump(context)
     }
@@ -833,7 +875,8 @@ object MusicDownloads {
     /** 返回需要删除的旧重复记录，每组保留下载时间最新的一条。 */
     fun duplicateCleanupCandidates(context: Context): List<LocalDownload> {
         val records = completedRecords(context)
-        if (records.size <= 1) return emptyList()
+        // 单个记录也可能存在旧版本遗留的重复文件，只有完全没有记录时才无法参照、直接跳过。
+        if (records.isEmpty()) return emptyList()
         fun identity(record: LocalDownload): String =
             record.songKey.ifBlank { legacyIdentityFrom(record) }
         fun timeOf(record: LocalDownload): Long {
@@ -866,6 +909,7 @@ object MusicDownloads {
                 MediaStore.Audio.Media.ARTIST,
                 MediaStore.Audio.Media.DATE_ADDED,
                 MediaStore.Audio.Media.SIZE,
+                MediaStore.Audio.Media.DURATION,
             )
             val selection = "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?"
             context.contentResolver.query(collection, projection, selection, arrayOf("Music/Luna Player/%"), null)?.use { cursor ->
@@ -876,6 +920,15 @@ object MusicDownloads {
                     val artist = cursor.getString(2).orEmpty()
                     if (title.isBlank() || artist.isBlank()) continue
                     val tracked = trackedByTitleArtist[normalizeText(title) + "\u0000" + normalizeText(artist)] ?: continue
+                    // 只清理能证明是旧版本重复下载的文件：时长必须一致、写入时间必须早于当前已下载记录。
+                    // 时长或时间取不到时宁可不清理，避免误删用户手动放入或同名不同版本的文件。
+                    val durationMs = cursor.getLong(5)
+                    val addedAtMs = cursor.getLong(3) * 1000L
+                    val trackedDuration = tracked.song.duration
+                    if (durationMs <= 0L || trackedDuration <= 0L) continue
+                    if (kotlin.math.abs(durationMs - trackedDuration) > 2_000L) continue
+                    if (tracked.downloadedAt <= 0L || addedAtMs <= 0L) continue
+                    if (addedAtMs > tracked.downloadedAt + 5_000L) continue
                     val uri = ContentUris.withAppendedId(collection, mediaId).toString()
                     result += LocalDownload(
                         prefsKey = "",
@@ -887,7 +940,7 @@ object MusicDownloads {
                             title = title,
                             artist = artist,
                             album = tracked.song.album,
-                            duration = tracked.song.duration,
+                            duration = durationMs,
                             uri = uri,
                             artwork = tracked.song.artwork,
                             relativePath = "Music/Luna Player/",
@@ -895,7 +948,7 @@ object MusicDownloads {
                         ),
                         quality = tracked.quality,
                         codec = "",
-                        downloadedAt = cursor.getLong(3) * 1000L,
+                        downloadedAt = addedAtMs,
                         sizeBytes = cursor.getLong(4).coerceAtLeast(0L),
                     )
                 }
@@ -950,11 +1003,12 @@ object MusicDownloads {
         }
     }
 
-    internal fun checkStorage(context: Context, totalBytes: Long) {
+    internal fun checkStorage(context: Context, totalBytes: Long, copies: Int = STORAGE_PEAK_COPIES) {
         if (totalBytes <= 0L) return
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
         val stat = android.os.StatFs(dir.absolutePath)
-        if (stat.availableBytes < totalBytes + MIN_FREE_BYTES) {
+        val required = totalBytes.coerceAtLeast(1L) * copies.coerceAtLeast(1) + MIN_FREE_BYTES
+        if (stat.availableBytes < required) {
             throw PermanentDownloadException("存储空间不足")
         }
     }
@@ -1152,6 +1206,19 @@ object MusicDownloads {
         }
     }
 
+    /** 发布阶段的任务存活判定：已被取消或活动记录已被删除时不再继续落库。 */
+    private fun ensureTaskAlive(context: Context, id: Long) {
+        if (DownloadCoordinator.isCancelled(id) || record(context, id) == null) {
+            throw CancellationException("download cancelled")
+        }
+    }
+
+    /** 只更新仍然存在的活动记录，不会把已取消删除的任务写回来。 */
+    private fun saveIfAlive(context: Context, id: Long, info: JSONObject): Boolean = synchronized(recordLock) {
+        if (record(context, id) == null) return false
+        prefs(context).edit().putString("$id", info.toString()).commit()
+    }
+
     /** 把下载好的临时文件解码、写标签并发布进 MediaStore；返回发布结果。 */
     internal suspend fun publish(context: Context, id: Long, info: JSONObject, part: File): PublishedAudio {
         val song = songFromRecord(info)
@@ -1173,6 +1240,7 @@ object MusicDownloads {
                 context.contentResolver.delete(published, null, null)
                 published = null
             }
+            ensureTaskAlive(context, id)
             check(part.isFile && part.length() > 0L) { "DOWNLOAD_FAILED" }
             val audio = try {
                 AudioFileTools.decode(
@@ -1185,9 +1253,13 @@ object MusicDownloads {
                 if (e.message == "UNSUPPORTED_OR_ENCRYPTED_AUDIO") throw EncryptedAudioException()
                 throw e
             }
+            ensureTaskAlive(context, id)
             val cover = audio.cover.takeIf { it.isNotEmpty() } ?: loadCover(info.optString("artwork"))
             AudioFileTools.writeTags(audio, tagged, cover)
             check(tagged.isFile && tagged.length() > 0L) { "VERIFY_OUTPUT_EMPTY" }
+            ensureTaskAlive(context, id)
+            // 进入 MediaStore 前按峰值余量再查一次：tagged 副本已存在，还需要容纳写入音乐库的输出副本。
+            checkStorage(context, tagged.length(), copies = 2)
             val prefs = DownloadPreferences(context)
             val title = prefs.fileNameFormat.format(audio.tags.title, audio.tags.artist)
             val mime = AudioFileTools.mimeType(audio.codec)
@@ -1209,7 +1281,11 @@ object MusicDownloads {
                 values,
             ) ?: error("MEDIASTORE_INSERT_FAILED")
             published = uri
-            save(context, id, info.put("published", uri.toString()))
+            // 写回 published 前确认任务还在，取消后删除的记录不会被这里复活。
+            if (!saveIfAlive(context, id, info.put("published", uri.toString()))) {
+                throw CancellationException("download cancelled")
+            }
+            ensureTaskAlive(context, id)
             context.contentResolver.openOutputStream(uri, "w")!!.use { output -> tagged.inputStream().use { it.copyTo(output) } }
             context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
             // 发布后校验：文件存在、可读取、大小非零，校验通过才清理旧文件。
@@ -1217,9 +1293,18 @@ object MusicDownloads {
             check(publishedSize > 0L) { "VERIFY_EMPTY_FILE" }
             context.contentResolver.openInputStream(uri)?.use { input -> check(input.read() >= 0) { "VERIFY_UNREADABLE" } }
                 ?: error("VERIFY_UNREADABLE")
+            ensureTaskAlive(context, id)
             val lyricsUri = if (prefs.saveLyrics) {
-                runCatching { writeLyrics(context, song, title, prefs.folder.relativePath) }.getOrNull()
+                try {
+                    writeLyrics(context, song, title, prefs.folder.relativePath)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
             } else null
+            // 最后一个取消检查点：过了这里就登记完成，之后的取消不再回滚已完成产物。
+            ensureTaskAlive(context, id)
             markDownloaded(
                 context = context,
                 info = info,
@@ -1267,14 +1352,20 @@ object MusicDownloads {
             put(MediaStore.Downloads.RELATIVE_PATH, folder)
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
-        val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-        return runCatching {
-            context.contentResolver.openOutputStream(uri, "w")!!.use { it.write(text.toByteArray()) }
-            context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-            uri
-        }.getOrElse {
-            runCatching { context.contentResolver.delete(uri, null, null) }
-            null
+        var uri: Uri? = null
+        try {
+            val inserted = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: return null
+            uri = inserted
+            context.contentResolver.openOutputStream(inserted, "w")!!.use { it.write(text.toByteArray()) }
+            context.contentResolver.update(inserted, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            return inserted
+        } catch (e: CancellationException) {
+            uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+            throw e
+        } catch (_: Exception) {
+            uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+            return null
         }
     }
 

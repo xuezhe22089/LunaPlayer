@@ -199,6 +199,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var playbackSpeed by mutableFloatStateOf(playbackPreferences.speed); private set
     var sleepRemaining by mutableLongStateOf(0L); private set
     internal var sleepTimerEnd by mutableStateOf<SleepTimerEnd?>(null); private set
+    internal var sleepTimerPendingTrack by mutableStateOf(false); private set
     var downloadedSongs by mutableStateOf<List<Song>>(emptyList()); private set
     var downloadedMarkerKeys by mutableStateOf<Set<String>>(emptySet()); private set
     private val downloadsPreferences = btm.m.auraplayer.download.MusicDownloads.completedPreferences(application)
@@ -1144,6 +1145,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     duration = player.duration.takeIf { it > 0 } ?: current?.duration ?: 0
                     sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
                     sleepTimerEnd = PlaybackService.activeInstance?.sleepTimerEnd
+                    sleepTimerPendingTrack = PlaybackService.activeInstance?.sleepTimerPendingTrack == true
                 }
                 delay(100)
             }
@@ -2318,16 +2320,26 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         playbackPreferences.speed = value; playbackSpeed = value
     }
     fun setSleepTimer(minutes: Int) {
-        PlaybackService.activeInstance?.setSleepTimerEnd(null)
-        sleepTimerEnd = null
-        playbackPreferences.sleepMinutes = minutes
-        playbackPreferences.sleepDeadline = if (minutes > 0) android.os.SystemClock.elapsedRealtime() + minutes * 60_000L else 0L
-        sleepRemaining = if (minutes > 0) minutes * 60_000L else 0L
+        val service = PlaybackService.activeInstance
+        if (service != null) {
+            service.setSleepCountdown(minutes)
+            sleepTimerEnd = service.sleepTimerEnd
+            sleepTimerPendingTrack = service.sleepTimerPendingTrack
+        } else {
+            sleepTimerEnd = null
+            sleepTimerPendingTrack = false
+            playbackPreferences.sleepMinutes = minutes
+            playbackPreferences.sleepPendingTrack = false
+            playbackPreferences.sleepDeadline =
+                if (minutes > 0) android.os.SystemClock.elapsedRealtime() + minutes * 60_000L else 0L
+        }
+        sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
     }
     internal fun setSleepTimerEnd(target: SleepTimerEnd) {
         val service = PlaybackService.activeInstance ?: return
         service.setSleepTimerEnd(target)
         sleepTimerEnd = service.sleepTimerEnd
+        sleepTimerPendingTrack = service.sleepTimerPendingTrack
         sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
     }
     fun download(song: Song, quality: btm.m.auraplayer.playback.StreamQuality, complete: (Boolean) -> Unit) {

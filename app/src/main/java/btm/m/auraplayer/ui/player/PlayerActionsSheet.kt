@@ -178,33 +178,22 @@ internal fun PlayerActionsSheet(
                 }
             }
             SheetActionCard(effectiveExpressive) {
-                val timerEnd = model.sleepTimerEnd
-                val timerRunning = model.sleepRemaining > 0
-                val albumEnd = tr("sleep_timer_album_end", "当前专辑播完")
-                val queueEnd = tr("sleep_timer_queue_end", "当前队列播完")
-                SheetDropdown(
-                    icon = MiuixIcons.Symbol.Timer.toImageVector(),
+                MochiSheetPageLink(
                     title = tr("sleep_timer", "定时关闭"),
-                    summary = when (timerEnd) {
-                        SleepTimerEnd.ALBUM -> albumEnd
-                        SleepTimerEnd.QUEUE -> queueEnd
-                        null -> if (timerRunning) timerText(model.sleepRemaining) else tr("timer_off", "未开启")
+                    enabled = true,
+                    anchor = { toggle, enabled ->
+                        SheetActionRow(
+                            icon = MiuixIcons.Symbol.Timer.toImageVector(),
+                            title = tr("sleep_timer", "定时关闭"),
+                            summary = sleepTimerSummary(model),
+                            enabled = enabled,
+                            expressive = effectiveExpressive,
+                            onClick = toggle,
+                        )
                     },
-                    entry = DropdownEntry(buildList {
-                        add(DropdownItem(tr("cancel_timer", "取消定时关闭"),
-                            selected = !timerRunning && timerEnd == null, onClick = { model.setSleepTimer(0) }))
-                        add(DropdownItem(albumEnd, selected = timerEnd == SleepTimerEnd.ALBUM,
-                            onClick = { model.setSleepTimerEnd(SleepTimerEnd.ALBUM) }))
-                        add(DropdownItem(queueEnd, selected = timerEnd == SleepTimerEnd.QUEUE,
-                            onClick = { model.setSleepTimerEnd(SleepTimerEnd.QUEUE) }))
-                        for (minutes in listOf(5, 10, 15, 30, 45, 60, 90, 120)) {
-                            add(DropdownItem("$minutes ${tr("minutes", "分钟")}",
-                                selected = timerRunning && model.playbackPreferences.sleepMinutes == minutes,
-                                onClick = { model.setSleepTimer(minutes) }))
-                        }
-                    }),
-                    expressive = effectiveExpressive,
-                )
+                ) { onBack ->
+                    SleepTimerPage(model = model, expressive = effectiveExpressive, onBack = onBack)
+                }
                 val speeds = listOf(.5f, .75f, 1f, 1.5f, 2f, 3f)
                 SheetDropdown(MiuixIcons.Symbol.SearchDevice.toImageVector(), tr("playback_speed", "倍速播放"), speedText(model.playbackSpeed),
                     DropdownEntry(speeds.map { speed -> DropdownItem(speedText(speed), selected = speed == model.playbackSpeed, onClick = { model.changePlaybackSpeed(speed) }) }),
@@ -289,5 +278,4 @@ internal fun cloudDownloadText(value: CloudQuality, song: btm.m.auraplayer.data.
     val size = if (bytes > 0) String.format(Locale.US, "%.1f MB", bytes / (1024f * 1024f)) else "—"
     return "${qualityName(value.quality)} · $size"
 }
-private fun timerText(ms: Long) = "${(ms + 999) / 60_000}:${((ms + 999) / 1000 % 60).toString().padStart(2, '0')}"
 private fun speedText(speed: Float) = speed.toString().removeSuffix(".0") + "×"

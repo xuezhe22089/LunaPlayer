@@ -91,6 +91,11 @@ class PlaybackPreferences(context: Context) {
     var sleepMinutes: Int
         get() = prefs.getInt("sleepMinutes", 0)
         set(value) { prefs.edit().putInt("sleepMinutes", value).apply() }
+    var sleepPendingTrack: Boolean
+        get() = if (prefs.getInt("sleepBootCount", -2) == bootCount) prefs.getBoolean("sleepPendingTrack", false) else false
+        set(value) {
+            prefs.edit().putBoolean("sleepPendingTrack", value).putInt("sleepBootCount", bootCount).apply()
+        }
 }
 
 

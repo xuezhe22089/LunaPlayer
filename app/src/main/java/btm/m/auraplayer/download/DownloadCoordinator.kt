@@ -53,20 +53,26 @@ internal object DownloadCoordinator {
 
     fun isMetered(context: Context): Boolean = NetworkTrafficPolicy.isMetered(context)
 
-    /** 确保队列 worker 在跑；已有实例时 KEEP 不会重复启动。 */
+    /**
+     * 确保队列 worker 在跑。约束固定为 CONNECTED，“仅 Wi-Fi”由 worker 在运行时判断
+     * （见 [DownloadPumpWorker]），这样开关切换能立即生效，也不会出现关掉仅 Wi-Fi 后
+     * 旧任务仍带着 UNMETERED 约束卡在等待网络的情况。
+     *
+     * 使用 APPEND_OR_REPLACE：已有 worker 正在运行或退出边缘时，新请求会排在它后面执行，
+     * 不会像 KEEP 那样被丢弃导致新任务一直停在排队。
+     */
     fun ensurePump(context: Context) {
         val app = context.applicationContext
         ensureNetworkCallback(app)
-        val wifiOnly = DownloadPreferences(app).wifiOnly
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
         val request = OneTimeWorkRequestBuilder<DownloadPumpWorker>()
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
             .addTag(PUMP_WORK_NAME)
             .build()
-        WorkManager.getInstance(app).enqueueUniqueWork(PUMP_WORK_NAME, ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(app).enqueueUniqueWork(PUMP_WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
     /** 网络恢复或切到 Wi-Fi 时重新唤醒队列；只注册一次。 */

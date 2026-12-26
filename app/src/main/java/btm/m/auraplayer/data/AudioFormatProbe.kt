@@ -247,14 +247,15 @@ object AudioFormatProbe {
     }
 
     private fun parseFlac(bytes: ByteArray, totalLength: Long): ProbeParseResult {
-        if (bytes.size < 42) return ProbeParseResult("flac", "FLAC", error = "FLAC 头不完整")
+        // 4 字节 "fLaC" + 4 字节 metadata block header + 18 字节 STREAMINFO 固定字段（含 8 字节打包字段）。
+        if (bytes.size < 26) return ProbeParseResult("flac", "FLAC", error = "FLAC 头不完整")
         // 第一个 metadata block 必须是 STREAMINFO。
         val blockType = bytes[4].toInt() and 0x7F
         if (blockType != 0) return ProbeParseResult("flac", "FLAC", error = "FLAC 缺少 STREAMINFO")
-        val offset = 8
-        if (offset + 18 > bytes.size) return ProbeParseResult("flac", "FLAC", error = "FLAC STREAMINFO 不完整")
-        // min/max block size 与 min/max frame size 共 8 字节，其后 8 字节为采样率、声道、位深和总采样数。
-        val packed = offset + 8
+        // STREAMINFO 数据区从绝对偏移 8 开始：min/max block size 共 4 字节（8..11），
+        // min/max frame size 共 6 字节（12..17），采样率、声道、位深与总采样数的打包字段从绝对偏移 18 开始。
+        val packed = 18
+        if (packed + 8 > bytes.size) return ProbeParseResult("flac", "FLAC", error = "FLAC STREAMINFO 不完整")
         val b0 = bytes[packed].toInt() and 0xFF
         val b1 = bytes[packed + 1].toInt() and 0xFF
         val b2 = bytes[packed + 2].toInt() and 0xFF

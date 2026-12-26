@@ -89,6 +89,7 @@ class PlaybackService : MediaSessionService() {
     private val playbackPreferences by lazy { PlaybackPreferences(this) }
     private var sleepTimer: PlaybackSleepTimer? = null
     internal val sleepTimerEnd: SleepTimerEnd? get() = sleepTimer?.end
+    internal val sleepTimerPendingTrack: Boolean get() = sleepTimer?.pendingTrack == true
     private var auraMix: AuraMixManager? = null
     private var neteaseScrobble: NeteaseScrobbleTracker? = null
     private var listeningProfile: ListeningProfileTracker? = null
@@ -328,7 +329,15 @@ class PlaybackService : MediaSessionService() {
         player.repeatMode = state.getInt("repeatMode", androidx.media3.common.Player.REPEAT_MODE_ALL)
             .coerceIn(androidx.media3.common.Player.REPEAT_MODE_OFF, androidx.media3.common.Player.REPEAT_MODE_ALL)
         player.shuffleModeEnabled = state.getBoolean("shuffle", false)
-        sleepTimer = PlaybackSleepTimer(player)
+        sleepTimer = PlaybackSleepTimer(player, playbackPreferences).also { timer ->
+            val now = android.os.SystemClock.elapsedRealtime()
+            val deadline = playbackPreferences.sleepDeadline
+            if (deadline > now && playbackPreferences.sleepPendingTrack) {
+                if (!timer.setPendingTrack()) playbackPreferences.sleepPendingTrack = false
+            } else if (deadline <= now) {
+                playbackPreferences.sleepPendingTrack = false
+            }
+        }
         auraMix = AuraMixManager(this, player, mediaSourceFactory, app.effects, app.auraMix, serviceScope)
         val scrobbleTracker = NeteaseScrobbleTracker(app).also {
             neteaseScrobble = it
@@ -555,8 +564,22 @@ class PlaybackService : MediaSessionService() {
             while (true) {
                 val deadline = playbackPreferences.sleepDeadline
                 if (deadline > 0 && android.os.SystemClock.elapsedRealtime() >= deadline) {
+                    val pendingTrack = playbackPreferences.sleepPendingTrack || sleepTimer?.pendingTrack == true
                     playbackPreferences.sleepDeadline = 0L
-                    transport.pause()
+                    playbackPreferences.sleepPendingTrack = false
+                    if (pendingTrack) {
+                        val ready = transport.isPlayRequested
+                        if (ready && player.playbackState != androidx.media3.common.Player.STATE_ENDED &&
+                            player.playbackState != androidx.media3.common.Player.STATE_IDLE
+                        ) {
+                            // 组合态：倒计时归零时才武装曲末暂停；归零时已在暂停则直接结束定时。
+                            sleepTimer?.armTrackFromCountdown()
+                        } else {
+                            sleepTimer?.cancel()
+                        }
+                    } else {
+                        transport.pause()
+                    }
                 }
                 scrobbleTracker.onTick(player)
                 profileTracker.onTick(player)
@@ -802,11 +825,75 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     internal fun setSleepTimerEnd(target: SleepTimerEnd?) {
+        val timer = sleepTimer
         if (target == null) {
-            sleepTimer?.cancel()
-        } else if (sleepTimer?.start(target) == true) {
             playbackPreferences.sleepDeadline = 0L
+            playbackPreferences.sleepPendingTrack = false
+            timer?.cancel()
+            return
         }
+        if (timer == null) return
+        val prefs = playbackPreferences
+        val now = android.os.SystemClock.elapsedRealtime()
+        val counting = prefs.sleepDeadline > now
+        if (target == SleepTimerEnd.TRACK) {
+            if (timer.end == SleepTimerEnd.TRACK) {
+                // 再点已选中项：取消播完整曲，倒计时保留。
+                timer.cancel()
+                if (!counting) prefs.sleepDeadline = 0L
+                return
+            }
+            if (counting) {
+                // 已有倒计时：保留倒计时，武装推迟到归零时。
+                if (!timer.setPendingTrack()) prefs.sleepPendingTrack = false
+            } else if (timer.start(SleepTimerEnd.TRACK)) {
+                prefs.sleepDeadline = 0L
+            }
+            return
+        }
+        // 当前专辑 / 当前队列与倒计时互斥。
+        if (timer.end == target) {
+            timer.cancel()
+            return
+        }
+        if (timer.start(target)) {
+            prefs.sleepDeadline = 0L
+            prefs.sleepPendingTrack = false
+        }
+    }
+
+    internal fun setSleepCountdown(minutes: Int) {
+        val prefs = playbackPreferences
+        val timer = sleepTimer
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (minutes <= 0) {
+            // 取消定时关闭：倒计时与播完整曲全部清掉。
+            prefs.sleepDeadline = 0L
+            prefs.sleepPendingTrack = false
+            timer?.cancel()
+            return
+        }
+        val counting = prefs.sleepDeadline > now
+        if (counting && prefs.sleepMinutes == minutes) {
+            // 再点已选中分钟档：取消倒计时；延迟武装的播完整曲随即生效。
+            prefs.sleepDeadline = 0L
+            prefs.sleepPendingTrack = false
+            if (timer?.end == SleepTimerEnd.TRACK && timer.pendingTrack) {
+                timer.promotePendingTrackNow()
+            }
+            return
+        }
+        // 选倒计时清掉专辑 / 队列；已选的播完整曲保留并统一回到延迟武装语义。
+        when {
+            timer == null -> Unit
+            timer.end == SleepTimerEnd.ALBUM || timer.end == SleepTimerEnd.QUEUE -> timer.cancel()
+            timer.end == SleepTimerEnd.TRACK && !timer.pendingTrack -> {
+                if (!timer.setPendingTrack()) prefs.sleepPendingTrack = false
+            }
+        }
+        if (timer?.end != SleepTimerEnd.TRACK) prefs.sleepPendingTrack = false
+        prefs.sleepMinutes = minutes
+        prefs.sleepDeadline = now + minutes * 60_000L
     }
 
     /** 胶囊文案或合并开关变化时，让系统重新拉取播放通知。 */
